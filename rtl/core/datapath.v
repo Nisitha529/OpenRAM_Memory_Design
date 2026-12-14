@@ -11,6 +11,9 @@ module datapath(
   input      [3:0]  alucontrole,
   input      [2:0]  funct3e,      // store size (sb/sh/sw) in execute
   input      [2:0]  funct3w,      // load size and sign in writeback
+  input             mule,         // M extension: multiply in execute
+  input             dive,         // M extension: divide / remainder in execute
+  output            mdstall,      // divide busy: hold F/D/E, bubble into M
   output            eqe,          // TIMING: rs1 == rs2 (forwarded operands)
   output            lte,          // TIMING: rs1 <  rs2, signed
   output            ltue,         // TIMING: rs1 <  rs2, unsigned
@@ -49,6 +52,7 @@ module datapath(
   wire [31:0] srcaefor, srcae, srcbe;
   wire [31:0] rd1d, rd2d, rd1e, rd2e;
   wire [31:0] resultw;
+  wire [31:0] divresulte, exresulte, mulresultw;
   wire [4:0]  rdd;
 
   // fetch stage
@@ -69,14 +73,15 @@ module datapath(
   flopenr u_if(
     .clk      (clk),
     .reset    (reset),
-    .en       (~stallf & ~freeze),
+    .en       (~stallf & ~freeze & ~mdstall),
     .d        (pcnextf),
     .q        (pcf)
   );
 
   // CACHE: a synchronous memory needs the address one cycle early. That is the
-  // next PC, unless the PC is being held (load-use stall or cache freeze).
-  assign imem_addr = (stallf | freeze) ? pcf : pcnextf;
+  // next PC, unless the PC is being held (load-use stall, cache freeze or a
+  // running divide).
+  assign imem_addr = (stallf | freeze | mdstall) ? pcf : pcnextf;
 
   adder u_pcadd4(
     .a        (pcf),
@@ -89,7 +94,7 @@ module datapath(
     .clk       (clk),
     .reset     (reset),
     .clear     (flushd),
-    .enable    (~stalld & ~freeze),
+    .enable    (~stalld & ~freeze & ~mdstall),
     .instrf    (instrf),
     .pcf       (pcf),
     .pcplus4f  (pcplus4f),
@@ -126,7 +131,7 @@ module datapath(
     .clk        (clk),
     .reset      (reset),
     .clear      (flushe),
-    .enable     (~freeze),
+    .enable     (~freeze & ~mdstall),
     .rd1d       (rd1d),
     .rd2d       (rd2d),
     .pcd        (pcd),
@@ -207,12 +212,33 @@ module datapath(
     .wmask     (wmaske)
   );
 
+  // M extension: multiply (execute -> memory -> writeback) and divide (held in
+  // execute until done), see muldiv.v. Both take the forwarded rs1 / rs2.
+  muldiv u_muldiv(
+    .clk         (clk),
+    .reset       (reset),
+    .freeze      (freeze),
+    .mule        (mule),
+    .dive        (dive),
+    .funct3e     (funct3e),
+    .srcae       (srcaefor),
+    .srcbe       (writedatae),
+    .mdstall     (mdstall),
+    .divresulte  (divresulte),
+    .mulresultw  (mulresultw)
+  );
+
+  // A finished divide leaves execute with its result in place of the ALU's.
+  // Only the E/M register sees this mux: the data address (aluresulte) and
+  // the JALR target keep coming straight from the ALU.
+  assign exresulte = dive ? divresulte : aluresulte;
+
   // ex-mem
   iex_imem u_iex_imem(
     .clk         (clk),
     .reset       (reset),
     .enable      (~freeze),
-    .aluresulte  (aluresulte),
+    .aluresulte  (exresulte),
     .writedatae  (storedatae),
     .wmaske      (wmaske),
     .rde         (rde),
@@ -249,10 +275,12 @@ module datapath(
     .y       (loaddataw)
   );
 
-  mux3 u_resultmux(
+  // resultsrc: 00 ALU (and divide), 01 load, 10 PC + 4 (jal / jalr), 11 multiply
+  mux4 u_resultmux(
     .d0  (aluresultw),
     .d1  (loaddataw),
     .d2  (pcplus4w),
+    .d3  (mulresultw),
     .s   (resultsrcw),
     .y   (resultw)
   );

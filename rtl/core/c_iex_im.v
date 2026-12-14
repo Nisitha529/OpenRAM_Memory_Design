@@ -1,6 +1,7 @@
 module c_iex_im(
   input             clk,
   input             reset,
+  input             clear,    // bubble (a divide holds execute); only when enabled
   input             enable,   // CACHE: low while a cache miss freezes the pipeline
   input             regwritee,
   input             memwritee,
@@ -14,6 +15,12 @@ module c_iex_im(
 
   always @(posedge clk or posedge reset) begin
     if (reset) begin
+      regwritem   <= 0;
+      memwritem   <= 0;
+      resultsrcm  <= 0;
+      funct3m     <= 0;
+    end
+    else if (enable && clear) begin
       regwritem   <= 0;
       memwritem   <= 0;
       resultsrcm  <= 0;

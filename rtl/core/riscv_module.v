@@ -1,8 +1,16 @@
 /*
-  Name: RISC V RV32I
-  Description: RV32I without fence / ecall / ebreak / CSRs
+  Name: RISC V RV32IM
+  Description: RV32IM without fence / ecall / ebreak / CSRs
                5 stage pipeline
                Hazard Unit is present for handling both control and data hazards
+
+  M extension (mul mulh mulhsu mulhu div divu rem remu), see muldiv.v:
+    multiply  2 cycles (operands registered in execute, multiplied in the
+              memory stage); the next instruction waits one cycle if it needs
+              the product, as after a load
+    divide    33 cycles in execute; the stages behind it hold, the ones ahead
+              drain. Divide by zero and -2^31 / -1 give the results the RISC-V
+              specification defines (there are no traps)
 
   Loads and stores of bytes and half-words (lb lh lbu lhu sb sh):
     writedatam / dreq_wdata carry the store data already copied into its byte
@@ -64,6 +72,7 @@ module riscv_module(
   wire [31:0] aluresulte, storedatae;
   wire [3:0]  wmaske;
   wire [2:0]  funct3e, funct3w;
+  wire        mule, dive, mdstall;   // M extension
 
   // CACHE: the data request that should be served in the next cycle is the
   // execute-stage access (it moves to memory stage at the next edge). While
@@ -86,6 +95,9 @@ module riscv_module(
     .ltue          (ltue),
     .flushe        (flushe),
     .freeze        (freeze),
+    .mdstall       (mdstall),
+    .mule          (mule),
+    .dive          (dive),
     .memwritee     (memwritee),
     .memreade      (memreade),
     .memreadm      (memreadm),
@@ -137,6 +149,9 @@ module riscv_module(
     .alucontrole   (alucontrole),
     .funct3e       (funct3e),
     .funct3w       (funct3w),
+    .mule          (mule),
+    .dive          (dive),
+    .mdstall       (mdstall),
     .eqe           (eqe),
     .lte           (lte),
     .ltue          (ltue),

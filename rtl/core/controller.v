@@ -10,6 +10,9 @@ module controller(
   input        ltue,
   input        flushe,
   input        freeze,        // CACHE: hold all pipeline registers
+  input        mdstall,       // divide busy: hold execute, bubble into memory
+  output       mule,          // M extension: multiply in execute
+  output       dive,          // M extension: divide / remainder in execute
   output       resultsrce0,
   output [1:0] resultsrcw,
   output       memwritee,     // CACHE: store in execute (next data request)
@@ -30,17 +33,19 @@ module controller(
 
   wire [1:0] aluopd;
   wire [1:0] resultsrcd, resultsrce, resultsrcm;
+  wire [1:0] resultsrcmd;     // maindec's choice, before multiplies are marked
   wire [3:0] alucontrold;
   wire       branchd, branche, memwrited, jumpd, jumpe, jalre;
   wire       alusrcad, regwrited, regwritee;
   wire [1:0] alusrcbd;
   wire       branchop;
   wire [2:0] funct3m;
-  wire       muldivd;        // M extension: not consumed until the mul/div unit exists
+  wire       muldivd;        // M extension instruction (R-type, funct7 = 0000001)
+  wire       divd;
 
   maindec md (
     .op         (op),
-    .resultsrc  (resultsrcd),
+    .resultsrc  (resultsrcmd),
     .memwrite   (memwrited),
     .branch     (branchd),
     .alusrca    (alusrcad),
@@ -63,12 +68,23 @@ module controller(
     .muldiv     (muldivd)
   );
 
+  // M extension: funct3[2] = 0 multiply (mul mulh mulhsu mulhu),
+  //              funct3[2] = 1 divide   (div divu rem remu).
+  // Multiplies take their result from the multiplier in writeback: resultsrc 11.
+  // Bit 0 of it makes the hazard unit treat a multiply like a load (the product
+  // is ready one cycle later than an ALU result). memreade/memreadm compare the
+  // whole field with 01, so a multiply is not mistaken for a load.
+  // Divides use resultsrc 00: their result leaves execute on the ALU path.
+  assign resultsrcd = (muldivd & ~funct3[2]) ? 2'b11 : resultsrcmd;
+  assign divd       = muldivd & funct3[2];
+
   c_id_iex pipreg_d_to_e (
     .clk         (clk),
     .reset       (reset),
     .clear       (flushe),
-    .enable      (~freeze),
+    .enable      (~freeze & ~mdstall),
     .jalrd       (op == 7'b1100111),
+    .divd        (divd),
     .funct3d     (funct3),
     .regwrited   (regwrited),
     .memwrited   (memwrited),
@@ -87,12 +103,15 @@ module controller(
     .resultsrce  (resultsrce),
     .alucontrole (alucontrole),
     .jalre       (jalre),
+    .dive        (dive),
     .funct3e     (funct3e)
   );
 
+  // While a divide runs, execute holds it and the memory stage gets bubbles.
   c_iex_im pipreg_e_to_m (
     .clk         (clk),
     .reset       (reset),
+    .clear       (mdstall),
     .enable      (~freeze),
     .regwritee   (regwritee),
     .memwritee   (memwritee),
@@ -117,6 +136,7 @@ module controller(
   );
 
   assign resultsrce0  = resultsrce[0];
+  assign mule         = (resultsrce == 2'b11);
   // Branch condition, resolved in execute with the execute-stage funct3 (the
   // original used the decode-stage one, i.e. the *next* instruction's), from
   // the dedicated comparator in the datapath:
