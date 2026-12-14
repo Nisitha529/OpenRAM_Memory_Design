@@ -28,7 +28,8 @@ module controller(
   output [2:0] immsrcd,
   output [3:0] alucontrole,
   output [2:0] funct3e,       // branch type / store size in execute
-  output [2:0] funct3w        // load size and sign in writeback
+  output [2:0] funct3w,       // load size and sign in writeback
+  output       validw         // a real instruction in writeback (instret)
 );
 
   wire [1:0] aluopd;
@@ -42,6 +43,7 @@ module controller(
   wire [2:0] funct3m;
   wire       muldivd;        // M extension instruction (R-type, funct7 = 0000001)
   wire       divd;
+  wire       valide, validm;  // real instruction, not a bubble (instret)
 
   maindec md (
     .op         (op),
@@ -85,6 +87,9 @@ module controller(
     .enable      (~freeze & ~mdstall),
     .jalrd       (op == 7'b1100111),
     .divd        (divd),
+    // Every 32-bit RISC-V instruction has op[1:0] = 11. A bubble in decode is
+    // the all-zero word (if_id clear, or reset), so it is not counted.
+    .validd      (op[1:0] == 2'b11),
     .funct3d     (funct3),
     .regwrited   (regwrited),
     .memwrited   (memwrited),
@@ -104,6 +109,7 @@ module controller(
     .alucontrole (alucontrole),
     .jalre       (jalre),
     .dive        (dive),
+    .valide      (valide),
     .funct3e     (funct3e)
   );
 
@@ -117,10 +123,12 @@ module controller(
     .memwritee   (memwritee),
     .resultsrce  (resultsrce),
     .funct3e     (funct3e),
+    .valide      (valide),
     .regwritem   (regwritem),
     .memwritem   (memwritem),
     .resultsrcm  (resultsrcm),
-    .funct3m     (funct3m)
+    .funct3m     (funct3m),
+    .validm      (validm)
   );
 
   c_im_iw pipreg_m_to_w (
@@ -130,9 +138,11 @@ module controller(
     .regwritem   (regwritem),
     .resultsrcm  (resultsrcm),
     .funct3m     (funct3m),
+    .validm      (validm),
     .regwritew   (regwritew),
     .resultsrcw  (resultsrcw),
-    .funct3w     (funct3w)
+    .funct3w     (funct3w),
+    .validw      (validw)
   );
 
   assign resultsrce0  = resultsrce[0];

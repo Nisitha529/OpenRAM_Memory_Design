@@ -5,6 +5,7 @@ module c_id_iex(
   input              enable,     // CACHE: low while a cache miss freezes the pipeline
   input              jalrd,      // JALR in decode
   input              divd,       // M extension: divide / remainder in decode
+  input              validd,     // a real instruction (not a bubble) in decode
   input       [2:0]  funct3d,    // branch type in decode
   input              regwrited,
   input              memwrited,
@@ -24,6 +25,7 @@ module c_id_iex(
   output reg  [3:0]  alucontrole,
   output reg         jalre,      // JALR in execute
   output reg         dive,       // divide / remainder in execute
+  output reg         valide,     // a real instruction in execute
   output reg  [2:0]  funct3e     // branch type in execute
 );
 
@@ -39,6 +41,7 @@ module c_id_iex(
       alucontrole  <= 0;
       jalre        <= 0;
       dive         <= 0;
+      valide       <= 0;
       funct3e      <= 0;
     end
     else if (enable && clear) begin
@@ -52,6 +55,7 @@ module c_id_iex(
       alucontrole  <= 0;
       jalre        <= 0;
       dive         <= 0;
+      valide       <= 0;
       funct3e      <= 0;
     end
     else if (enable) begin
@@ -65,6 +69,7 @@ module c_id_iex(
       alucontrole  <= alucontrold;
       jalre        <= jalrd;
       dive         <= divd;
+      valide       <= validd;
       funct3e      <= funct3d;
     end
   end

@@ -1,6 +1,6 @@
 /*
   Name: RISC V RV32IM
-  Description: RV32IM without fence / ecall / ebreak / CSRs
+  Description: RV32IM without fence / ecall / ebreak; read-only counter CSRs
                5 stage pipeline
                Hazard Unit is present for handling both control and data hazards
 
@@ -11,6 +11,10 @@
     divide    33 cycles in execute; the stages behind it hold, the ones ahead
               drain. Divide by zero and -2^31 / -1 give the results the RISC-V
               specification defines (there are no traps)
+
+  CSRs (read-only, csr.v): cycle, instret (and their high words and m-mode
+  aliases) and mhartid = HART_ID. Read with csrr / rdcycle / rdinstret; writes
+  are ignored (no traps).
 
   Loads and stores of bytes and half-words (lb lh lbu lhu sb sh):
     writedatam / dreq_wdata carry the store data already copied into its byte
@@ -28,7 +32,9 @@
   memwritem ports) the core behaves exactly as before.
 */
 
-module riscv_module(
+module riscv_module #(
+  parameter HART_ID = 0         // core ID, read as the mhartid CSR
+) (
   input  clk,
   input  reset,
   output [31:0] pcf,
@@ -73,6 +79,7 @@ module riscv_module(
   wire [3:0]  wmaske;
   wire [2:0]  funct3e, funct3w;
   wire        mule, dive, mdstall;   // M extension
+  wire        validw;                // real instruction in writeback (instret)
 
   // CACHE: the data request that should be served in the next cycle is the
   // execute-stage access (it moves to memory stage at the next edge). While
@@ -113,7 +120,8 @@ module riscv_module(
     .immsrcd        (immsrcd),
     .alucontrole   (alucontrole),
     .funct3e       (funct3e),
-    .funct3w       (funct3w)
+    .funct3w       (funct3w),
+    .validw        (validw)
   );
 
   hazardunit hazardunit_01 (
@@ -136,7 +144,7 @@ module riscv_module(
     .flushe      (flushe)
   );
 
-  datapath datapath_01 (
+  datapath #(.HART_ID(HART_ID)) datapath_01 (
     .clk           (clk),
     .reset         (reset),
     .resultsrcw    (resultsrcw),
@@ -151,6 +159,7 @@ module riscv_module(
     .funct3w       (funct3w),
     .mule          (mule),
     .dive          (dive),
+    .validw        (validw),
     .mdstall       (mdstall),
     .eqe           (eqe),
     .lte           (lte),

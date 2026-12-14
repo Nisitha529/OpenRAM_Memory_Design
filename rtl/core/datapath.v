@@ -1,4 +1,6 @@
-module datapath(
+module datapath #(
+  parameter HART_ID = 0        // mhartid (csr.v)
+) (
   input             clk,
   input             reset,
   input      [1:0]  resultsrcw,
@@ -13,6 +15,7 @@ module datapath(
   input      [2:0]  funct3w,      // load size and sign in writeback
   input             mule,         // M extension: multiply in execute
   input             dive,         // M extension: divide / remainder in execute
+  input             validw,       // a real instruction in writeback (instret)
   output            mdstall,      // divide busy: hold F/D/E, bubble into M
   output            eqe,          // TIMING: rs1 == rs2 (forwarded operands)
   output            lte,          // TIMING: rs1 <  rs2, signed
@@ -53,6 +56,7 @@ module datapath(
   wire [31:0] rd1d, rd2d, rd1e, rd2e;
   wire [31:0] resultw;
   wire [31:0] divresulte, exresulte, mulresultw;
+  wire [31:0] csrdatae;
   wire [4:0]  rdd;
 
   // fetch stage
@@ -173,10 +177,22 @@ module datapath(
     .y   (writedatae)
   );
 
-  mux3 u_srcbmux(
+  // CSR read: the counters and mhartid, addressed by the I-type immediate.
+  // An instruction retires when it leaves writeback (valid, not frozen).
+  csr #(.HART_ID(HART_ID)) u_csr(
+    .clk     (clk),
+    .reset   (reset),
+    .addr    (immexte[11:0]),
+    .retire  (validw & ~freeze),
+    .rdata   (csrdatae)
+  );
+
+  // alusrcb: 00 rs2, 01 immediate, 10 PC target (auipc), 11 CSR value
+  mux4 u_srcbmux(
     .d0  (writedatae),
     .d1  (immexte),
     .d2  (pctargete),
+    .d3  (csrdatae),
     .s   (alusrcbe),
     .y   (srcbe)
   );

@@ -15,10 +15,9 @@ Keep that in mind when judging each change.
 | Item | Status |
 |---|---|
 | Byte and half-word loads and stores (`lb`, `lh`, `lbu`, `lhu`, `sb`, `sh`) | **Done** (2026-11-23). The L1D cache has a byte write mask. `sw/test_bytes.S` passes. |
-| Multiply/divide decoding | **Started**. `aludec` already recognises the M-extension instructions (`muldiv`), but no unit uses it yet. |
+| Multiply/divide (M extension) | **Done** (2026-12-15). Multiply takes 2 cycles; divide takes 33. `sw/test_muldiv.S` passes (134 checks). |
 | ALU and adder width parameter (`DATA_WIDTH`) | **Done**, as preparation for 64-bit. It does no harm at 32 bits, but 64-bit is not on the plan. |
-| Multiply/divide unit | Not started |
-| Cycle counter and core ID | Not started |
+| Cycle counter and core ID | **Done** (2026-12-15). `cycle`, `instret`, `mhartid` via `csrr`. `sw/test_csr.S` passes. |
 | "Run accelerator" instruction | Not started; waits for the accelerator redesign |
 | Floating point (Zfinx) | Not started |
 
@@ -56,6 +55,12 @@ The order stays as agreed. Each step ends with a test that proves it works.
   - a new `sw/test_muldiv.S` passes in both the perfect-memory and cached runs;
   - including the corner cases: divide by zero, and the most negative number divided by −1;
   - and C compiled for `rv32im` runs.
+- **Status (2026-12-15): done**, as described above.
+  - `test_muldiv` passes 134 checks in both runs, and the full regression passes.
+  - On the cached SoC, a divide costs about 34 cycles, and a multiply costs one extra cycle when the next instruction
+    uses it.
+  - The unit is about 52,000 µm² in a synthesis sketch, and both paths fit the 35 ns clock at the slow corner.
+  - It has not been through OpenLane yet.
 
 ### Step 3: cycle counter and core ID
 
@@ -66,6 +71,15 @@ The order stays as agreed. Each step ends with a test that proves it works.
   - The value can pass through the ALU on its unused operand input, so the pipeline barely changes.
   - No traps and no writes are needed.
 - **Done when:** timing a loop with `cycle` gives the same count as the SoC's `CYCLES` register.
+- **Status (2026-12-15): done.**
+  - `cycle`/`instret` (64-bit, with m-mode aliases) and `mhartid`.
+  - Each instruction carries a valid bit, so bubbles are not counted.
+  - `sw/test_csr.S` passes in both runs, including exact `instret` differences across branches, stalls and
+    divides. The full regression passes.
+  - Checked against the SoC's `CYCLES` register on a loop of divides, multiplies and cache-missing loads: both
+    give 931 cycles on a warm pass. On the cold first pass they can differ by 1, because an instruction-cache miss
+    can fall between the two reads of one pair.
+  - About 6,200 µm². It has not been through OpenLane yet.
 
 **Suggestion:** do steps 2 and 3 together. Then one OpenLane run of the SoC checks both, plus the byte/half-word
 change and the antenna fix.

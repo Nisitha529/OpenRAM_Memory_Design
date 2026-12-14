@@ -44,7 +44,7 @@ This project builds a minimal understanding of that full picture.
 - Simulating the generated SRAM with a simple SPICE testbench.
 - Designing or obtaining a basic cache controller RTL and simulating it with the generated SRAM model.
 
-- Integrating a 5-stage RV32I pipelined core with a two-level cache hierarchy
+- Integrating a 5-stage RV32IM pipelined core with a two-level cache hierarchy
   (L1I + L1D + unified L2) built from OpenCache RTL and OpenRAM macros.
 
 - RTL-to-GDS implementation of the RISC-V core in sky130 with OpenLane 2.
@@ -123,7 +123,7 @@ Notes:
 |---|---|
 | `basic_config.py`, `runs/` | Single-SRAM experiment (32×256) |
 | `verify/` | Testbench + DRC script for the first 16×2 SRAM |
-| `rtl/core/` | RV32I 5-stage pipeline (imported from `riscv_pipelined_implt`, see below) |
+| `rtl/core/` | RV32IM 5-stage pipeline (imported from `riscv_pipelined_implt`, see below) |
 | `rtl/mem/` | `l2_arbiter.v`, `ff_ram_1r1w.v` (flip-flop RAM), `l2_use_array.v` (LRU bits) |
 | `rtl/mem_ff/` | Flip-flop versions of the cache arrays for the sky130 chip |
 | `rtl/soc/` | `riscv_soc.v`: core + L1I + L1D + arbiter + L2 |
@@ -134,7 +134,7 @@ Notes:
 | `cache/sram_overrides/<tech>/` | Per-macro OpenRAM options (layout fixes) |
 | `cache/sram_sky130/` | OpenRAM sky130 builds (not used on the chip, see below) |
 | `cache/lvs_check.py` | LVS verdict from a netgen report (OpenRAM's rules) |
-| `sw/` | Self-checking RV32I test programs + linker script + Makefile |
+| `sw/` | Self-checking RV32IM test programs + linker script + Makefile |
 | `sim/` | Testbenches, DRAM model, `run.sh` |
 | `asic/riscv_core/` | OpenLane config, RTL sync script, release LEF / netlist / metrics |
 | `asic/riscv_soc/`, `asic/systolic_array/` | OpenLane configs and RTL sync scripts |
@@ -173,6 +173,8 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `test_core` (all instruction types, hazards) | PASS, 694 cycles | PASS, 944 cycles |
 | `test_mem` (4 KB traffic, L1/L2 conflicts) | PASS, 116848 cycles | PASS, 121698 cycles |
 | `test_bytes` (`lb lh lbu lhu sb sh`: every offset, forwarding, partial-line misses and evictions, 3 KB byte and half-word loops) | PASS, 104682 cycles | PASS, 108322 cycles |
+| `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37044 cycles | PASS, 38312 cycles |
+| `test_csr` (`mhartid`, unknown CSR = 0, `cycle` ranges, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide; writes ignored; `ecall`/`ebreak` do nothing) | PASS, 256 cycles | PASS, 516 cycles |
 
 For every cached run the testbench also checks that
 - the final register file is identical to the ideal run, and
@@ -288,7 +290,8 @@ A dedicated comparator (`eqe`/`lte`/`ltue` in `datapath.v`) removed it.
 (`sim/run.sh gl-all`) passes `test_core` and `test_mem`, with perfect memories and
 inside the L1I/L1D/L2 hierarchy. Timing is covered by sign-off STA.
 These netlists predate byte/half-word support (the core gained `wmaskm` and
-`dreq_wmask` ports), so `gl-*` needs a new OpenLane run of the current RTL.
+`dreq_wmask` ports) and the M extension, so `gl-*` needs a new OpenLane run of
+the current RTL.
 
 ---
 
@@ -483,5 +486,41 @@ failure report because every immediate is decoded wrongly)
   `addr[1:0]`.
 - Memory-mapped devices (accelerator, SYSCTRL) ignore the mask: use `lw`/`sw` there.
 
-Not supported by the core: `ecall`, `ebreak`, CSRs, `fence`, M extension.
+**M extension** (`mul mulh mulhsu mulhu div divu rem remu`), `muldiv.v`
+- Multiply, 2 cycles (`multiplier.v`, one 33 × 33 signed multiplier for all four):
+  the forwarded operands are registered at the end of execute, the multiply uses
+  the whole memory-stage cycle, and the result reaches writeback through the
+  fourth input of the result mux. Multiplies carry `resultsrc = 11`, so the hazard
+  unit's load-use check covers them: an instruction that needs the product at
+  once waits one cycle.
+- Divide, 33 cycles (`divider.v`, one restoring step per cycle on the magnitudes):
+  the divide waits in execute; fetch, decode and execute hold and the memory stage
+  gets bubbles, so older instructions drain. The result leaves on the ALU path and
+  is forwarded normally. Divide by zero gives −1 (quotient) or the dividend
+  (remainder), and −2³¹ / −1 gives −2³¹ remainder 0, as the RISC-V specification
+  defines; there are no traps.
+- Measured on the cached SoC: a divide costs about 34 cycles, a multiply one extra
+  cycle when the next instruction uses it. Synthesis sketch (sky130 ss corner, no
+  wires): 52,000 µm² for the unit, multiply path 25.9 ns and divide step 20.4 ns
+  of the 35 ns clock. Yosys' Booth mapping would save 21 % area but lengthens the
+  multiply to 31 ns.
+- Test programs are assembled with `-march=rv32im`.
+
+**Counters and core ID** (read-only CSRs), `csr.v`
+- `cycle` (clock cycles since reset, every cycle counts) and `instret` (instructions
+  retired), 64-bit with their high words, plus the m-mode aliases `mcycle` /
+  `minstret`, and `mhartid` = the `HART_ID` parameter of `riscv_module` (0 here).
+  Read with `csrr`, `rdcycle`, `rdinstret`; other CSR addresses read 0.
+- The SYSTEM opcode reads in execute: the ALU computes 0 + CSR value (`alusrca = 1`,
+  `alusrcb = 11`, the free input of the B-operand mux), so the value is forwarded
+  like any ALU result.
+- `instret` counts an instruction when it leaves writeback. A valid bit travels
+  with each instruction; bubbles from taken branches, load-use stalls and divides
+  carry 0 and are not counted. The difference of two reads counts the first
+  reading instruction and everything between.
+- Writes (`csrrw`, `csrrs`/`csrrc` with rs1 ≠ x0) are ignored and the instruction
+  still returns the value; `ecall` / `ebreak` (rd = x0) do nothing. There are no traps.
+- About 6,200 µm² (synthesis sketch, sky130), mostly the 128 counter flip-flops.
+
+Not supported by the core: traps (`ecall`, `ebreak`, illegal instructions), writable CSRs, `fence`.
 
