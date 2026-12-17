@@ -128,10 +128,26 @@ _start:
   bne  a1, a2, 7b
   CHECK a0, 5050, 36
 
+  // ---- jalr clears bit 0 of its target ----
+  // With an odd PC the right instruction is still fetched, so the bug only shows
+  // when something uses the PC: where_am_i returns it.
+  la   t1, where_am_i
+  jalr ra, 1(t1)             // even base, odd offset
+  CHECKR a0, t1, 37
+  addi t2, t1, 1
+  jalr ra, 0(t2)             // odd base
+  CHECKR a0, t1, 38
+  jalr ra, -1(t2)            // odd base and odd offset: an even sum, unchanged
+  CHECKR a0, t1, 39
+
   j    pass
 
 add_ten:
   addi a0, a0, 10
+  ret
+
+where_am_i:
+  auipc a0, 0                // a0 = PC
   ret
 
   TEST_END

@@ -8,6 +8,19 @@ the matching testbenches and software
 **Related:** [low_power_proposal.md](low_power_proposal.md): clock gating, zero skipping and matrix
 reductions for the same accelerator
 
+**Where this fits** (added 2026-12-16, see [ROADMAP.md](ROADMAP.md), section 3.4):
+
+- This is step 3 of the accelerator path. Build it on its own branch at any time, and merge it once the
+  first Linux driver works (milestone 8). That driver uses today's 16-bit integers, because exact results
+  make every error visible.
+- Build clock gating and zero skipping (steps 1–3 of the low-power plan) in the same change.
+- Add a version register first (requirement ACC-6). C shrinks from 8 to 4 bytes per value, so the driver
+  has to know which accelerator it is talking to.
+- The core no longer gets floating-point hardware, so the "With Zfinx" part of §7.3 does not apply.
+  Programs check results with software floating point, using the tolerance described there.
+- If programs keep their matrices in fp32, convert them to fp16 in the DMA path. Doing it on the core
+  would cost an extra pass through memory.
+
 ------
 
 ## 1. Summary

@@ -11,6 +11,9 @@ The project deliberately separates two concerns:
 
 This README explains the context, scope, project flow, setup steps, and verification strategy.
 
+**Where the project is going:** [docs/ROADMAP.md](docs/ROADMAP.md) has the goals, the milestones and
+the path for each part: core, memory, devices, accelerator, software, simulation and chip.
+
 ---
 
 ## Context
@@ -47,10 +50,12 @@ This project builds a minimal understanding of that full picture.
 - Integrating a 5-stage RV32IM pipelined core with a two-level cache hierarchy
   (L1I + L1D + unified L2) built from OpenCache RTL and OpenRAM macros.
 
-- RTL-to-GDS implementation of the RISC-V core in sky130 with OpenLane 2.
+- RTL-to-GDS implementation of the RISC-V core in sky130 with OpenLane 2, and of the
+  full SoC with flip-flop caches and the accelerator as a macro (`asic/riscv_soc_hier/`).
+
+- Preparing the core and SoC to run Linux (see the roadmap).
 
 ### Out of Scope
-- Placing and routing the full SoC with caches (needs sky130 SRAM macros).
 - Advanced cache coherency protocols (MESI, MOESI).
 - Commercial PDKs (e.g., TSMC, GlobalFoundries).
 - Fabrication and silicon bring-up.
@@ -135,7 +140,7 @@ Notes:
 | `cache/sram_sky130/` | OpenRAM sky130 builds (not used on the chip, see below) |
 | `cache/lvs_check.py` | LVS verdict from a netgen report (OpenRAM's rules) |
 | `sw/` | Self-checking RV32IM test programs + linker script + Makefile |
-| `sim/` | Testbenches, DRAM model, `run.sh` |
+| `sim/` | Testbenches, DRAM model, `run.sh`, and the official RISC-V tests (`sim/riscv-tests/`) |
 | `asic/riscv_core/` | OpenLane config, RTL sync script, release LEF / netlist / metrics |
 | `asic/riscv_soc/`, `asic/systolic_array/` | OpenLane configs and RTL sync scripts |
 
@@ -144,7 +149,8 @@ Notes:
 ## How to Run
 
 Tools: OpenRAM (Nix install in `~/OpenRAM`), OpenCache (`~/OpenCache`, system
-`python3` with Amaranth), Icarus Verilog, `riscv64-unknown-elf-gcc`.
+`python3` with Amaranth), Icarus Verilog, Verilator 5 (optional, for speed),
+`riscv64-unknown-elf-gcc`.
 
 ```bash
 # 1. Cache controller RTL + SRAM configs (seconds)
@@ -154,10 +160,29 @@ for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
 # 2. SRAM macros (about 15 minutes, 3 in parallel)
 <repo>/cache/build_srams.sh
 
-# 3. Simulation: unit test, both programs in both modes, register comparison
+# 3. Simulation: unit tests, every program in both modes, official RISC-V tests
 <repo>/sim/run.sh all
 #    or one run:  sim/run.sh cached test_mem   /   sim/run.sh ideal test_core
+#    only the official tests (seconds):  sim/run.sh official
+#    everything in Verilator:  SIM=verilator sim/run.sh all
 ```
+
+**Two simulators, one testbench.** `SIM=icarus` or `SIM=verilator` picks one for `ideal`,
+`cached` and `all`. Both run `sim/tb_soc.v` and give the same output and cycle counts on
+all six programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
+Verilator (Icarus if Verilator 5 is not installed).
+
+| | Icarus | Verilator |
+|---|---|---|
+| `test_matmul` (844,490 cycles), `SRAM_TECH=ff` | about 52 s | under 1 s |
+| Registers and signals that were never set | shown as `x`, so missing resets are caught | read as 0 |
+
+| `sim/run.sh all` takes about | Default | `SIM=verilator` |
+|---|---|---|
+| Default OpenRAM models (they print every access) | 87 s | 24 s |
+| `SRAM_TECH=ff`, the memories used on the chip | 34 s | 8 s |
+
+`sim/run.sh all` ends with one verdict line, and its exit code is 0 only if everything passed.
 
 OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 `nix develop` from its temp directory, which has no `flake.nix`, and DRC fails with
@@ -170,11 +195,25 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | Test | Ideal memories | L1I + L1D + L2 + DRAM |
 |---|---|---|
 | `tb_l1d` (2000 random accesses with random byte masks, L1D alone) | – | PASS, DRAM consistent after flush |
-| `test_core` (all instruction types, hazards) | PASS, 694 cycles | PASS, 944 cycles |
+| `test_core` (all instruction types, hazards, `jalr` to odd addresses) | PASS, 724 cycles | PASS, 994 cycles |
 | `test_mem` (4 KB traffic, L1/L2 conflicts) | PASS, 116848 cycles | PASS, 121698 cycles |
-| `test_bytes` (`lb lh lbu lhu sb sh`: every offset, forwarding, partial-line misses and evictions, 3 KB byte and half-word loops) | PASS, 104682 cycles | PASS, 108322 cycles |
-| `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37044 cycles | PASS, 38312 cycles |
+| `test_bytes` (`lb lh lbu lhu sb sh`: every offset, forwarding, partial-line misses and evictions, 3 KB byte and half-word loops) | PASS, 104681 cycles | PASS, 108322 cycles |
+| `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37043 cycles | PASS, 38312 cycles |
 | `test_csr` (`mhartid`, unknown CSR = 0, `cycle` ranges, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide; writes ignored; `ecall`/`ebreak` do nothing) | PASS, 256 cycles | PASS, 516 cycles |
+
+**Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):
+
+| Suite | Perfect memory | Random stalls | Real caches |
+|---|---|---|---|
+| `rv32ui` (base instructions) | 42 of 43 | 42 of 43 | 41 of 43 |
+| `rv32um` (multiply and divide) | 8 of 8 | 8 of 8 | 8 of 8 |
+| `rv32ua` (atomics) | 0 of 10 | 0 of 10 | 0 of 10 |
+
+- `ma_data` needs misaligned accesses in hardware, which the core leaves out on purpose.
+- `fence_i` needs a way to empty the L1 instruction cache.
+- The core has no atomic instructions yet.
+
+`tb_divider` checks the divider alone: 6,000 random divides, with thousands of others dropped halfway.
 
 For every cached run the testbench also checks that
 - the final register file is identical to the ideal run, and
@@ -469,6 +508,8 @@ failure report because every immediate is decoded wrongly)
 4. `controller.v`: `bltu/bgeu` were compared as signed. Now all six branch
    conditions come from the dedicated comparator (see "For timing").
 5. `alu.v`: shifts use only `srcb[4:0]` (`srai` encodes bit 10 of the immediate).
+6. `datapath.v`: `jalr` clears bit 0 of its target. The fetch address ignores that bit,
+   so an odd PC went unnoticed until something was computed from it.
 
 **For timing** (ASIC flow)
 - Branches are decided by a dedicated comparator instead of the ALU's zero flag
@@ -498,7 +539,8 @@ failure report because every immediate is decoded wrongly)
   gets bubbles, so older instructions drain. The result leaves on the ALU path and
   is forwarded normally. Divide by zero gives −1 (quotient) or the dividend
   (remainder), and −2³¹ / −1 gives −2³¹ remainder 0, as the RISC-V specification
-  defines; there are no traps.
+  defines; there are no traps. A `cancel` input drops a running divide without
+  affecting the next one; nothing drives it until the core has traps.
 - Measured on the cached SoC: a divide costs about 34 cycles, a multiply one extra
   cycle when the next instruction uses it. Synthesis sketch (sky130 ss corner, no
   wires): 52,000 µm² for the unit, multiply path 25.9 ns and divide step 20.4 ns

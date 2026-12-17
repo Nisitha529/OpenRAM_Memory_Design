@@ -7,11 +7,15 @@
 //   req      a divide instruction is in execute (its forwarded operands are on
 //            a and b in the first cycle; they are captured then)
 //   advance  the pipeline moves execute -> memory at the next edge
+//   cancel   drop the divide in execute: something older, such as a trap, removes it.
+//            stall goes low in the same cycle, so the pipeline can move on, and another
+//            divide may start in the very next cycle
 //   stall    the result is not ready: hold fetch, decode and execute
 //   y        the result; valid while req is high and stall is low
 //
 // States: IDLE --req--> RUN (32 cycles) --> DONE --advance--> IDLE.
-// Division by zero needs no iterations and goes straight to DONE.
+// Division by zero needs no iterations and goes straight to DONE. From every state,
+// cancel or a missing req leads back to IDLE, so a dropped divide leaves nothing behind.
 //
 // Results follow the RISC-V specification, which has no divide traps:
 //   x / 0   div, divu: all ones (-1)       rem, remu: x
@@ -30,6 +34,7 @@ module divider (
   input             reset,
   input             req,
   input             advance,
+  input             cancel,
   input      [31:0] a,         // dividend (rs1)
   input      [31:0] b,         // divisor  (rs2)
   input      [1:0]  funct3,
@@ -61,7 +66,7 @@ module divider (
   wire [31:0] r_next    = fits ? r_sub[31:0] : r_shift[31:0];   // < d either way
   wire [31:0] q_next    = {q[30:0], fits};
 
-  assign stall = req & (state != S_DONE);
+  assign stall = req & ~cancel & (state != S_DONE);
 
   always @(posedge clk or posedge reset) begin
     if (reset) begin
@@ -74,9 +79,11 @@ module divider (
       neg_q  <= 1'b0;
       neg_r  <= 1'b0;
       y      <= 32'd0;
+    end else if (cancel || !req) begin
+      state  <= S_IDLE;
     end else begin
       case (state)
-        S_IDLE: if (req) begin
+        S_IDLE: begin
           rem_op <= funct3[1];
           if (b == 32'd0) begin
             y     <= funct3[1] ? a : 32'hffff_ffff;
@@ -106,7 +113,7 @@ module divider (
           count <= count - 5'd1;
         end
 
-        S_DONE: if (advance || !req)
+        S_DONE: if (advance)
           state <= S_IDLE;
 
         default: state <= S_IDLE;

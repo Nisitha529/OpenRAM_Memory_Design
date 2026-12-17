@@ -16,12 +16,16 @@
 // memory stage, so the instructions ahead of the divide drain normally. The
 // result leaves execute on the ALU result path (divresulte), so ordinary
 // forwarding from the memory stage delivers it to the next instruction.
+//
+// cancel drops whatever is in execute (a trap in an older instruction will use it):
+// a running divide stops, and a multiply does not move on to the memory stage.
 module muldiv (
   input         clk,
   input         reset,
   input         freeze,       // CACHE: whole pipeline held
   input         mule,         // multiply in execute
   input         dive,         // divide in execute
+  input         cancel,       // drop the multiply or divide in execute
   input  [2:0]  funct3e,
   input  [31:0] srcae,        // rs1 after forwarding
   input  [31:0] srcbe,        // rs2 after forwarding
@@ -47,7 +51,7 @@ module muldiv (
     end else if (!freeze) begin
       // mdstall cannot be high with a multiply in execute (a divide is there),
       // but the memory stage then gets a bubble, so mulm must not stay set
-      mulm <= mule & ~mdstall;
+      mulm <= mule & ~mdstall & ~cancel;
       if (mule) begin
         mul_a <= srcae;
         mul_b <= srcbe;
@@ -73,6 +77,7 @@ module muldiv (
     .reset   (reset),
     .req     (dive),
     .advance (~freeze),
+    .cancel  (cancel),
     .a       (srcae),
     .b       (srcbe),
     .funct3  (funct3e[1:0]),

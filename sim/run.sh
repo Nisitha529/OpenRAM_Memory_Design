@@ -1,17 +1,23 @@
 #!/bin/bash
 # Simulation runner.
 #   sim/run.sh l1d              unit test: random traffic into L1D + DRAM
+#   sim/run.sh divider          unit test: random divides, some dropped halfway
 #   sim/run.sh systolic [N]     unit test: N x N systolic array (default 16)
 #   sim/run.sh accel [N]        unit test: matmul accelerator with an N x N array (default 8)
 #   sim/run.sh ideal  <prog>    core with perfect memories
 #   sim/run.sh cached <prog>    core + L1I + L1D + L2 + DRAM
-#   sim/run.sh all              every program in both modes + register compare,
-#                               then test_matmul (accelerator) on the cached SoC
+#   sim/run.sh official [name]  official RISC-V tests: all, one suite (rv32ui) or one test (rv32ui/add)
+#   sim/run.sh all              all of the above except the array and accelerator unit tests: every
+#                               program in both modes + register compare, then test_matmul
+#                               (accelerator) on the cached SoC and the official tests
 #   sim/run.sh gl-ideal  <prog> gate-level core netlist (from OpenLane), perfect memories
 #   sim/run.sh gl-cached <prog> gate-level core netlist inside the cache hierarchy
 #   sim/run.sh gl-all           both programs in both gate-level modes
 #   sim/run.sh gl-accel         accelerator unit test on its OpenLane netlist (ACCEL_NETLIST=...)
 #     NETLIST=<file.nl.v> picks the netlist (default: newest OpenLane run)
+#   SIM=icarus|verilator picks the simulator for ideal, cached and all. Default: Icarus
+#     for the short programs, Verilator for test_matmul (see pick_sim below)
+#   STALL=<percent> random pipeline stalls for ideal (default 0)
 #   MAX_CYCLES=<n> simulation timeout (default 500000)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
 # <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr).
@@ -46,24 +52,127 @@ latest_netlist() { ls -t $OL_DESIGN/runs/*/final/nl/riscv_module.nl.v 2>/dev/nul
 GL_DEFS="-DGL -DFUNCTIONAL -DUNIT_DELAY=#0 -DCLK_HALF=12.5"
 
 # The OpenRAM behavioral models print every access; hide those lines
-quiet() { grep -vE ' (Reading|Writing) |Not enough words' || true; }
+quiet() { grep -vE ' (Reading|Writing) |Not enough words|Verilog \$finish' || true; }
+
+# Both simulators run the same testbench and report the same cycle counts.
+#   icarus     shows everything that was never reset or written as x, so it catches
+#              missing resets; about 16,000 cycles per second on the cached SoC
+#   verilator  over 100 times faster (needs version 5), but such values read as 0
+have_verilator() { verilator --version 2>/dev/null | grep -qE '^Verilator ([5-9]|[1-9][0-9])\.'; }
+pick_sim() {  # prog
+  case "${SIM:-}" in
+    icarus)    echo icarus ;;
+    verilator) have_verilator || { echo "SIM=verilator needs Verilator 5 or newer" >&2; exit 1; }
+               echo verilator ;;
+    "")        if [ "$1" = test_matmul ] && have_verilator; then echo verilator; else echo icarus; fi ;;
+    *)         echo "unknown SIM=$SIM (icarus or verilator)" >&2; exit 1 ;;
+  esac
+}
 
 build_prog() { make -s -C $ROOT/sw "$1.hex" >/dev/null; }
 
 run_l1d() {
   iverilog -g2005 -o $BUILD/tb_l1d.vvp tb_l1d.v models/dram.v $ROOT/rtl/mem/ff_ram_1r1w.v $L1D $L1DATA
-  (cd $BUILD && vvp -n tb_l1d.vvp) | quiet
+  (cd $BUILD && vvp -n tb_l1d.vvp) | quiet | tee $BUILD/l1d.log
+  grep -q '^PASS' $BUILD/l1d.log
+}
+
+# Build tb_soc for a mode (ideal or cached); TB is then the command to run it from $BUILD
+build_tb() {  # mode sim
+  if [ $1 = ideal ]; then
+    defs=-DIDEAL
+    srcs="tb_soc.v $CORE"
+  else
+    defs=
+    srcs="tb_soc.v models/dram.v $ROOT/rtl/soc/*.v $ROOT/rtl/mem/*.v $ROOT/rtl/accel/*.v $CORE $L1I $L1D $L1DATA $L2"
+  fi
+  if [ $2 = verilator ]; then
+    # Lint warnings are off here: this is for speed, OpenLane lints the RTL
+    verilator --binary --timing -O3 -j 0 $defs --top-module tb_soc --x-assign fast --x-initial fast \
+      -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -CFLAGS "-O3 -march=native" \
+      -Mdir $BUILD/verilator_$1 -o tb $srcs > $BUILD/verilator_$1.log 2>&1 \
+      || { tail -20 $BUILD/verilator_$1.log; exit 1; }
+    TB=./verilator_$1/tb
+  else
+    iverilog -g2005 $defs -o $BUILD/tb_$1.vvp $srcs
+    TB="vvp -n tb_$1.vvp"
+  fi
 }
 
 run_prog() {  # mode prog
   mode=$1; prog=$2
+  sim=$(pick_sim $prog)
   build_prog $prog
-  if [ $mode = ideal ]; then
-    iverilog -g2005 -DIDEAL -o $BUILD/tb_ideal.vvp tb_soc.v $CORE
-  else
-    iverilog -g2005 -o $BUILD/tb_cached.vvp tb_soc.v models/dram.v $ROOT/rtl/soc/*.v $ROOT/rtl/mem/*.v $ROOT/rtl/accel/*.v $CORE $L1I $L1D $L1DATA $L2
+  build_tb $mode $sim
+  echo "Sim     : $sim"
+  (cd $BUILD && $TB +prog=../$ROOT/sw/$prog.hex +regs=${prog}_$mode.regs +stall=${STALL:-0} \
+    +max_cycles=${MAX_CYCLES:-500000}) | quiet | tee $BUILD/${prog}_$mode.log
+  grep -q '^RESULT  : PASS' $BUILD/${prog}_$mode.log
+}
+
+# Official RISC-V tests (sim/riscv-tests/), each run three ways. A test listed in
+# known_failures is expected to fail; any other failure, or a listed test that passes,
+# makes the command fail.
+run_official() {  # [suite | suite/test] ...
+  T=riscv-tests; LOGS=$BUILD/riscv-tests
+  sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
+  tests=""
+  for arg in ${@:-rv32ui rv32um rv32ua}; do
+    case "$arg" in
+      */*) [ -f $T/isa/$arg.S ] || { echo "no such test: $arg"; return 1; }; tests="$tests $arg" ;;
+      *)   [ -d $T/isa/$arg ] || { echo "no such suite: $arg"; return 1; }
+           tests="$tests $(cd $T/isa && ls $arg/*.S | sed 's/\.S$//')" ;;
+    esac
+  done
+  make -s -j "$(nproc)" -C $T SUITES="$(printf '%s\n' $tests | cut -d/ -f1 | sort -u | tr '\n' ' ')" >/dev/null
+
+  build_tb ideal $sim;  tb_ideal=$TB
+  build_tb cached $sim; tb_cached=$TB
+  rm -f $LOGS/*.log
+  for how in memory stalls caches; do
+    case $how in
+      memory) run="$tb_ideal" ;;
+      stalls) run="$tb_ideal +stall=30" ;;
+      caches) run="$tb_cached" ;;
+    esac
+    printf '%s\n' $tests | tr / - | (cd $BUILD && xargs -P "$(nproc)" -I{} sh -c \
+      "$run +prog=riscv-tests/{}.hex +max_cycles=200000 2>&1 | grep -vE ' (Reading|Writing) ' > riscv-tests/{}.$how.log")
+  done
+
+  echo "Official RISC-V tests ($sim)"
+  printf '%-10s %-18s %-18s %s\n' "" "perfect memory" "random stalls" "real caches"
+  expected=""; surprises=""
+  for suite in $(printf '%s\n' $tests | cut -d/ -f1 | uniq); do
+    line=$(printf '%-10s' $suite)
+    for how in memory stalls caches; do
+      pass=0; total=0
+      for t in $(printf '%s\n' $tests | grep "^$suite/"); do
+        total=$((total + 1))
+        log=$LOGS/$(echo $t | tr / -).$how.log
+        why=$(awk -v t="$t" -v s="$suite/*" -v h="$how" \
+          '!/^#/ && ($1 == t || $1 == s) && ($2 == "all" || $2 == h) {$1 = $2 = ""; sub(/^ +/, ""); print; exit}' $T/known_failures)
+        if grep -q '^RESULT  : PASS' $log; then
+          pass=$((pass + 1))
+          [ -z "$why" ] || surprises="$surprises  $t passes now ($how): remove it from known_failures\n"
+        elif [ -n "$why" ]; then
+          expected="$expected  $t: $why\n"
+        else
+          surprises="$surprises  $t fails ($how): $(grep -E 'FAIL at|TIMEOUT|MISMATCH' $log | head -1)\n"
+        fi
+      done
+      line="$line $(printf '%-18s' "$pass of $total")"
+    done
+    echo "$line"
+  done
+  # one line per reason is enough when a whole suite fails for the same one
+  [ -z "$expected" ] || { echo "Expected to fail today:"; printf "$expected" | sort -u | awk -F': ' '
+    { split($1, a, "/"); key = a[1] "|" $2; n[key]++; first[key] = $1; suite[key] = a[1]; why[key] = $2; order[key] = NR }
+    END { for (k in n) printf "%06d%s: %s\n", order[k], (n[k] > 1 ? suite[k] " (" n[k] " tests)" : first[k]), why[k] }' | sort | cut -c7- | sed 's/^  *//; s/^/  /'; }
+  if [ -n "$surprises" ]; then
+    echo "NOT AS EXPECTED:"; printf "$surprises"
+    echo "OFFICIAL: FAIL"; return 1
   fi
-  (cd $BUILD && vvp -n tb_$mode.vvp +prog=../$ROOT/sw/$prog.hex +regs=${prog}_$mode.regs +max_cycles=${MAX_CYCLES:-500000}) | quiet
+  echo "OFFICIAL: PASS (nothing unexpected)"
 }
 
 run_gl() {  # mode prog
@@ -79,6 +188,12 @@ run_gl() {  # mode prog
     iverilog -g2005 $GL_DEFS -o $BUILD/tb_gl_cached.vvp tb_soc.v models/dram.v $ROOT/rtl/soc/*.v $ROOT/rtl/mem/*.v $ROOT/rtl/accel/*.v $nl $cells $L1I $L1D $L1DATA $L2
   fi
   (cd $BUILD && vvp -n tb_gl_$mode.vvp +prog=../$ROOT/sw/$prog.hex) | quiet
+}
+
+run_divider() {
+  iverilog -g2005 -o $BUILD/tb_divider.vvp tb_divider.v $ROOT/rtl/core/divider.v
+  (cd $BUILD && vvp -n tb_divider.vvp) | tee $BUILD/divider.log
+  grep -q '^PASS' $BUILD/divider.log
 }
 
 run_systolic() {  # N
@@ -108,20 +223,29 @@ case "$1" in
   gl-cached) run_gl cached "${2:-test_core}" ;;
   gl-all)    for p in test_core test_mem; do run_gl ideal $p; run_gl cached $p; done ;;
   l1d)    run_l1d ;;
+  divider) run_divider ;;
+  official) shift; run_official "$@" ;;
   ideal)  run_prog ideal  "${2:-test_core}" ;;
   cached) run_prog cached "${2:-test_core}" ;;
   all)
-    run_l1d
+    bad=""
+    run_l1d     || bad="$bad l1d"
+    run_divider || bad="$bad divider"
     for p in test_core test_mem test_bytes test_muldiv test_csr; do
-      run_prog ideal  $p
-      run_prog cached $p
+      run_prog ideal  $p || bad="$bad $p(ideal)"
+      run_prog cached $p || bad="$bad $p(cached)"
       if diff -q $BUILD/${p}_ideal.regs $BUILD/${p}_cached.regs >/dev/null; then
         echo "REGS    : $p final registers identical in ideal and cached runs"
       else
-        echo "REGS    : $p final registers DIFFER:"; diff $BUILD/${p}_ideal.regs $BUILD/${p}_cached.regs
+        echo "REGS    : $p final registers DIFFER:"; diff $BUILD/${p}_ideal.regs $BUILD/${p}_cached.regs || true
+        bad="$bad $p(registers)"
       fi
     done
     # accelerator (DMA) vs software: cached SoC only, about 850k cycles
-    MAX_CYCLES=3000000 run_prog cached test_matmul ;;
-  *) sed -n '2,12p' "$0"; exit 1 ;;
+    MAX_CYCLES=3000000 run_prog cached test_matmul || bad="$bad test_matmul"
+    run_official || bad="$bad official"
+    echo "============================================================"
+    if [ -n "$bad" ]; then echo "ALL     : FAILED:$bad"; exit 1; fi
+    echo "ALL     : everything passed" ;;
+  *) sed -n '2,/^# <prog>/p' "$(basename "$0")"; exit 1 ;;
 esac

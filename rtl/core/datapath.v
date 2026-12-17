@@ -60,9 +60,12 @@ module datapath #(
   wire [4:0]  rdd;
 
   // fetch stage
+  // FIX: jalr clears bit 0 of rs1 + imm, as the RISC-V specification requires.
+  // The fetch address ignores that bit, so an odd PC went unnoticed until auipc,
+  // a link address or a branch target was computed from it.
   mux2 u_jal_r(
     .d0       (pctargete),
-    .d1       (aluresulte),
+    .d1       ({aluresulte[31:1], 1'b0}),
     .s        (pcjalsrce),
     .y        (branjumptargete)
   );
@@ -236,6 +239,7 @@ module datapath #(
     .freeze      (freeze),
     .mule        (mule),
     .dive        (dive),
+    .cancel      (1'b0),        // nothing cancels execute yet; traps will (docs/ROADMAP.md)
     .funct3e     (funct3e),
     .srcae       (srcaefor),
     .srcbe       (writedatae),

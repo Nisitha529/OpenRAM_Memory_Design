@@ -146,3 +146,5 @@ sw/*.hex
 sw/*.dis
 # Layout experiments (see cache/sram_overrides/ for the ones that were adopted)
 cache/sram_variants/
+# The official RISC-V tests really have a folder called env/ (ignored above for Python)
+!sim/riscv-tests/env/

@@ -1,0 +1,7 @@
+# Official tests that are expected to fail today, and why (IDs: docs/ROADMAP.md).
+# Remove a line when its feature is built: sim/run.sh official complains if a listed test passes.
+#
+# test              where     why
+rv32ui/ma_data      all       needs misaligned accesses in hardware; the core will trap on them instead (TRAP-3)
+rv32ui/fence_i      caches    the L1 instruction cache cannot be emptied yet (ISA-5, milestone 2)
+rv32ua/*            all       no atomic instructions yet (ISA-4, milestone 2)

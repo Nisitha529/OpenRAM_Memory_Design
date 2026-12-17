@@ -8,6 +8,18 @@
 - *ADS SoC Project – Matrix Multiplication* (EN4020 Group 4 report): the original design this
   accelerator came from
 
+**Where this fits** (added 2026-12-16, see [ROADMAP.md](ROADMAP.md), section 3.4):
+
+- These are steps 4 and 5 of the accelerator path, after the Linux driver works with DMA (milestone 9).
+  That milestone already brings full 32-bit DMA addresses (§4.3).
+- **The direct path to memory (§4.5) needs one more rule under Linux.** The L2 is write-back, so it can
+  hold values the CPU has written but memory has not received yet. A path that skips the L2 would read
+  old data. Either check the L2 first, or keep the matrices in a memory area the CPU never caches.
+- A full-size job has 128 MiB of data, so the simulated memory must grow well beyond the 64 MB that
+  Linux needs. Under Linux, that memory has to be reserved at boot.
+- Full-size simulation is now realistic (§4.6): the SoC runs in Verilator at 1.25 to 2.4 million cycles
+  per second.
+
 ---
 
 ## 1. Summary
@@ -191,9 +203,10 @@ Instead:
    - non-zero row pitches and sub-matrices;
    - back-to-back jobs.
 2. **Prove the accumulator width:** run one output tile with K = 4096, using worst-case magnitudes.
-3. **Use a faster simulator** (for example Verilator) for medium sizes, such as 256 × 256.
-4. **Run the full size** on an FPGA prototype or on silicon, compared against a reference computed on
-   a PC.
+3. **Use Verilator** (`SIM=verilator sim/run.sh`) for medium sizes, such as 256 × 256.
+4. **Run the full size in Verilator too, once memory keeps up.** The job is then about 1.1 billion cycles:
+   roughly 8 to 15 minutes at today's simulation speed, and longer for a bigger design. Compare the
+   result against a reference computed on a PC. An FPGA is optional.
 
 ---
 

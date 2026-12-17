@@ -6,6 +6,13 @@
 accumulation, fp32 results)
 **Scope:** the `matmul_accel` macro and the software that drives it
 
+**Where this fits** (added 2026-12-16, see [ROADMAP.md](ROADMAP.md), section 3.4):
+
+- Steps 1–3 of the plan in §7 are built together with the fp16 accelerator.
+- Step 4 ("B unchanged") becomes the Linux driver's decision. Several programs may share the accelerator,
+  so a program cannot assume that its B matrix is still loaded.
+- The other steps come after large matrices work.
+
 ---
 
 ## 1. Summary

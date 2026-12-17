@@ -1,0 +1,256 @@
+# Project Roadmap
+
+**Updated:** 2026-12-16
+
+This page shows where the project is going and the path for each part of it. The linked documents hold the details.
+
+The requirement IDs (such as ISA-1 or MEM-2) and milestones 1 to 10 come from `riscv_core_requirements.md`, which is
+kept outside this repository in `MOODLE/Linux_kernel_development/`.
+
+---
+
+## 1. Where we are going
+
+**A RISC-V computer we built ourselves, running Linux, with our own matrix accelerator behind our own Rust driver.**
+
+| Goal | Reached when |
+|---|---|
+| **G1. Boot Linux** | 32-bit Linux with virtual memory reaches a shell on every boot |
+| **G2. Use the accelerator from Linux** | A Linux program multiplies matrices through a Rust driver, and the results match software |
+| **G3. Go out-of-order** | Every milestone still passes, and each finished instruction matches the in-order core |
+
+Two side goals run next to these and never hold them up:
+
+- **Chip:** today's 32-bit SoC passes every layout check in sky130.
+- **Accelerator:** fp16 data, lower power, then matrices up to 4096 × 4096.
+
+---
+
+## 2. The map: every milestone, every domain
+
+Work down the table. A milestone is finished only when its last column is true. A dash means nothing to do there.
+
+| Milestone | Core | Memory | Devices | Accelerator | Software and tests | Finished when |
+|---|---|---|---|---|---|---|
+| **1. Traps** | Two small fixes, traps, control registers | – | Trace port | – | Official test suite in `sim/` | `rv32mi` passes |
+| **2. Atomics and timer** | Atomics, interrupts, `fence.i` | Write-through L1D, a way to empty L1I | Timer | – | Timer-interrupt test setup | `rv32ua` and `fence_i` pass through the real caches, and the suites pass while a timer interrupts |
+| **3. SoC** | Faults for empty addresses | 64 MB of RAM at the QEMU address | Console, interrupt controller | – | Bare-metal Rust program | It prints, receives typed characters by interrupt, and passes a test of all the RAM |
+| **4. First Linux** | User mode | – | Boot code, device tree | – | Kernel without virtual memory | It reaches a shell |
+| **5. Virtual memory** | Supervisor mode, Sv32 | Address translation in front of the caches | – | – | – | `rv32si` and the virtual-memory test versions pass |
+| **6. Full Linux (G1)** | Last registers OpenSBI needs | Larger caches | – | – | OpenSBI, Linux, BusyBox | It reaches a shell ten times in a row |
+| **7. Rust in the kernel** | – | – | – | – | Patched 32-bit kernel in QEMU | It loads a Rust module |
+| **8. Rust driver, polling (G2)** | – | – | – | Version register, size check (both optional) | The driver | Results are right for every size from 1 to 16 |
+| **9. Interrupts and DMA** | – | Coherent DMA | Accelerator interrupt | Interrupt control, 32-bit addresses | DMA in the driver | The same test passes with DMA while other programs run |
+| **10. Out-of-order (G3)** | Out-of-order engine | Caches that keep working during a miss | – | – | In-order core as the reference | Milestones 1 to 9 pass again and every instruction matches |
+
+**What can run side by side:**
+
+```
+chip         layout run of today's SoC (any time, on its own)
+
+hardware     1 ─► 2 ─► 3 ─► 4 ─► 5 ─► 6 ─┐
+                                         ├─► 8 ─► 9 ─► 10
+software     7 (in QEMU, can start now) ─┘
+
+accelerator  fp16 and low power, on their own branch ─► join after 8 ─► large matrices after 9
+```
+
+---
+
+## 3. The path for each domain
+
+### 3.1 Core
+
+Details: [core_roadmap_proposal.md](core_roadmap_proposal.md)
+
+**Today:** RV32IM, five stages, in order. Byte accesses, multiply and divide, and the counters are done. On the real
+caches it passes 41 of 43 official `rv32ui` tests and all 8 `rv32um` tests. It has no traps, atomics, interrupts or
+virtual memory.
+
+| Step | Build | Requirements | Milestone | Status |
+|---|---|---|---|---|
+| 1 | Two small fixes: `jalr` clears bit 0 of its target; a running divide can be cancelled | ISA-1, TRAP-5 | 1 | **Done** (2026-12-16). Traps still have to drive the cancel. |
+| 2 | Traps, the machine-mode registers, and `ecall`, `ebreak`, `mret`, `wfi` | ISA-2, ISA-3, TRAP-1 to 4, PRIV-3 | 1 | **Next** |
+| 3 | Atomics, interrupts, `fence.i` | ISA-4, ISA-5, TRAP-6 | 2 | To do |
+| 4 | Access faults and user mode | TRAP-7, PRIV-1 | 3, 4 | To do |
+| 5 | Supervisor mode and Sv32 virtual memory | ISA-7, PRIV-2 to 4, VM-1 to 9 | 5 | To do |
+| 6 | `misa` and `time` as OpenSBI expects them | PRIV-5, PRIV-6 | 6 | To do |
+| 7 | Out-of-order | OOO-1 to 6 | 10 | To do |
+
+### 3.2 Memory and caches
+
+Details: [linux_rust_proposal.md](linux_rust_proposal.md), section 3
+
+**Today:** 256 KB at address 0, two 512-byte L1 caches and a 2 KB L2. Software has to flush and empty the L1D around
+every accelerator job.
+
+| Step | Build | Requirements | Milestone | Status |
+|---|---|---|---|---|
+| 1 | Make the L1D write-through, and stop the SoC from re-sending a store that is already finished | basis for steps 2, 4 and 6 | 2 | Works in an experiment |
+| 2 | Empty the L1I for `fence.i`, with a pulse on its reset | ISA-5 | 2 | Works in an experiment |
+| 3 | 64 MB of RAM at `0x8000_0000`. Everything below it is an uncached device or a fault. | MEM-1, MEM-3, TRAP-7 | 3 | Cache side works in an experiment |
+| 4 | Translate addresses before the caches. The page-table walker reads through the L2. | VM-6, VM-7, VM-9 | 5 | To do |
+| 5 | Larger caches: 4 KB for each L1 and 64 KB for the L2 | MEM-4 | 6 | Works in an experiment |
+| 6 | Hardware empties the L1D when an accelerator job ends, and `fence` makes sure earlier stores have arrived | MEM-2, ISA-6 | 9 | Emptying works in an experiment |
+| 7 | A handshake on each cache port, and an L1D that keeps working during a miss | OOO-6 | 10 | To do |
+
+The experiments ran on 2026-12-16 in a scratch copy. None of this is in the repository yet.
+
+### 3.3 Devices and boot
+
+**Today:** one control register block and the accelerator. No timer interrupt, console or boot code.
+
+| Step | Build | Requirements | Milestone |
+|---|---|---|---|
+| 1 | Trace port: report every finished instruction | SOC-6 | 1 |
+| 2 | Timer compatible with SiFive's CLINT | SOC-1 | 2 |
+| 3 | QEMU's address map, a 16550 console, and an interrupt controller compatible with SiFive's PLIC | SOC-2, SOC-3 | 3 |
+| 4 | Configurable reset address, boot code, device tree | SOC-4, SOC-5 | 4 |
+| 5 | Connect the accelerator's interrupt | ACC-1 | 9 |
+
+In simulation the boot code can simply be loaded into RAM. A real boot ROM is only needed on a board.
+
+### 3.4 Accelerator
+
+Details: [fp16_accelerator_design.md](fp16_accelerator_design.md), [low_power_proposal.md](low_power_proposal.md),
+[scaling_4096_proposal.md](scaling_4096_proposal.md)
+
+**Today:** an 8 × 8 array for 16-bit integers, up to 16 × 16 matrices. It works from bare-metal programs, with DMA.
+
+| Step | Build | Requirements | When |
+|---|---|---|---|
+| 1 | Nothing is required for the first driver. Worth adding: a version register, and an error for sizes it cannot handle | ACC-4, ACC-6 | Milestone 8 |
+| 2 | An interrupt that software can enable and clear, full 32-bit DMA addresses, a stop bit | ACC-1, ACC-2, ACC-3, ACC-5 | Milestone 9 |
+| 3 | fp16 inputs and fp32 results, with clock gating and zero skipping built in the same change | – | Own branch; merge after 8 |
+| 4 | Any size up to 4096: hardware loops, row pitches, a faster path to memory | – | After 9 |
+| 5 | Data reuse in on-chip SRAM, a faster clock or a bigger array | – | After working SRAM |
+
+**What Linux changes in these plans:**
+
+- **Keep 16-bit integers for the first driver.** Integer results are exact, so any mismatch is a real bug. The version
+  register later tells the driver which accelerator it has.
+- **The direct memory path conflicts with Linux as planned.** The scaling plan sends DMA past the L2, but the L2 can
+  still hold data the CPU has just written. That path must check the L2 first, or use a memory area the CPU never
+  caches. Decide this before step 4.
+- **Large matrices need more RAM.** A 4096 × 4096 job has 128 MB of data. 64 MB is enough for Linux, not for both.
+
+### 3.5 Software
+
+Details: the requirements document, section 5
+
+**Today:** bare-metal assembly tests, and a bare-metal Rust driver that gets 99 of 99 results right. The kernel patch
+for Rust on 32-bit RISC-V is written, but no kernel has been built with it.
+
+| Step | Build | Milestone | Needs |
+|---|---|---|---|
+| 1 | The patched 32-bit kernel with Rust, in QEMU | 7 | Nothing from the hardware. QEMU must be installed. |
+| 2 | A bare-metal Rust program: console, typed input, RAM test | 3 | Console and interrupt controller |
+| 3 | Linux without virtual memory | 4 | User mode, device tree |
+| 4 | OpenSBI, full Linux and BusyBox | 6 | Virtual memory |
+| 5 | The Rust driver, copying data and polling | 8 | Steps 1 and 4 |
+| 6 | The Rust driver with interrupts and DMA | 9 | Coherent DMA, accelerator interrupt |
+
+**Fallback:** Linux does not officially support Rust on 32-bit RISC-V. If the patch causes trouble, the Rust register
+code can be linked into a small C driver.
+
+### 3.6 Simulation and checking
+
+**Today:** `sim/run.sh` runs the same testbench in two simulators. Icarus shows anything that was never reset.
+Verilator is over 100 times faster. `sim/run.sh official` runs the official tests three ways: perfect memory, random
+stalls, and the real caches.
+
+| Step | Build | Milestone | Status |
+|---|---|---|---|
+| 1 | Verilator in `sim/run.sh` | – | **Done** (2026-12-16) |
+| 2 | The official RISC-V tests in `sim/` | 1 | **Done** (2026-12-16). The machine-mode suite `rv32mi` joins when traps exist. |
+| 3 | Compare every finished instruction with the Spike simulator, through the trace port | 1 onwards | To do |
+| 4 | A timer interrupt every few hundred cycles during the tests, plus random stalls | 2 | The random stalls are done |
+| 5 | A dedicated Verilator program with a console and a memory loader, for booting Linux | 3, 4 | To do |
+| 6 | Compare the out-of-order core with the in-order core | 10 | To do |
+
+| Simulation | Clock cycles per second |
+|---|---|
+| Whole SoC in Icarus | 16,400 |
+| Whole SoC in Verilator, with today's testbench | about 1.25 million |
+| Whole SoC in Verilator, with a dedicated program (step 5) | about 2.4 million |
+
+At these speeds a Linux boot should take minutes.
+
+### 3.7 Chip and FPGA
+
+**Today:** the SoC from November passed DRC, LVS and timing in sky130, with 49 antenna violations. A later run fixed
+those, but stopped before its DRC and LVS checks. The byte accesses, multiply/divide and counters came after both runs.
+
+| Step | Build | When |
+|---|---|---|
+| 1 | Tag today's 32-bit version, and copy the antenna fix from `/data` into `asic/riscv_soc_hier/` | Now |
+| 2 | One OpenLane run of the SoC (about 7 hours). It checks the new core features and the antenna fix together. | Any night |
+| 3 | A thin board layer for the DE2-115 or a Xilinx board | Optional, after 6 |
+| 4 | SRAM macros, probably in FreePDK45, for large caches and accelerator buffers | Before accelerator step 5 |
+
+**The chip and Linux are separate tracks.** The chip keeps its small flip-flop caches and is finished at the tag. The
+larger caches and 64 MB of RAM are for simulation and FPGA only.
+
+---
+
+## 4. Decisions
+
+**Made:**
+
+| Decision | Why |
+|---|---|
+| Stay 32-bit | The requirements choose it. The core does not have to be rebuilt for 64-bit; the price is a kernel patch we maintain ourselves. This replaces the earlier advice to go 64-bit. |
+| Write-through L1D | Tested: no slowdown, and it solves the sharing problems of `fence.i`, the page-table walker and DMA together |
+| Verilator first, FPGA optional | At the measured speed, a Linux boot should take minutes |
+| QEMU's address map | The same software runs in QEMU and on our SoC |
+| No "run accelerator" instruction | It would freeze the core, and with it the timer interrupt that Linux depends on |
+| No floating point in the core | The kernel and programs are built without it |
+| Out-of-order comes after milestone 8 | The finished in-order core is the reference to compare against |
+
+**Open:**
+
+| Question | Decide before | Suggestion |
+|---|---|---|
+| How does the accelerator's direct memory path stay coherent? | Accelerator step 4 | Keep DMA going through the L2 until milestone 9 works, then compare checking the L2 with an uncached memory area |
+| Which FPGA board, if any? | Chip step 3 | Either vendor works; see [linux_rust_proposal.md](linux_rust_proposal.md) |
+| Where does large on-chip SRAM come from? | Accelerator step 5 | FreePDK45, because the sky130 OpenRAM macros had DRC and LVS errors |
+
+---
+
+## 5. Start here
+
+These three jobs do not depend on each other:
+
+1. **Core:** build traps (milestone 1). The official tests and the two small fixes are in place. Agree the trap rules
+   first (core roadmap, section 4).
+2. **Software:** build the patched kernel in QEMU (milestone 7). It carries the biggest unknown, so learn early whether
+   it works.
+3. **Chip:** tag today's version and start the OpenLane run one night.
+
+The write-through L1D is a good fourth job. It is small, already proven in an experiment, and milestone 2 needs it.
+
+---
+
+## 6. Risks
+
+| Risk | What we do about it |
+|---|---|
+| Rust on 32-bit RISC-V is not supported upstream | Do milestone 7 early; the C driver is the fallback |
+| A fault that fails to stop a younger store corrupts memory silently | Agree the trap rules first (core roadmap, section 4), and compare with Spike from milestone 1 |
+| Traps, virtual memory and out-of-order get mixed up | Follow the milestone order, and finish each one before starting the next |
+| The accelerator plans drift away from what Linux needs | Accelerator steps 3 and 4 merge only after milestones 8 and 9 |
+
+---
+
+## 7. Which document holds what
+
+| Document | What it covers |
+|---|---|
+| **This page** | Goals, order and decisions for the whole project |
+| `riscv_core_requirements.md` (outside this repository) | Every hardware requirement for Linux, the address map, the device tree and the kernel patch |
+| `linux_kernel_learning_guide.md` (next to it) | The study plan for the Linux kernel |
+| [core_roadmap_proposal.md](core_roadmap_proposal.md) | How the core gets there, and the out-of-order plan |
+| [linux_rust_proposal.md](linux_rust_proposal.md) | 32-bit or 64-bit, simulator or FPGA, and the cache experiments |
+| [fp16_accelerator_design.md](fp16_accelerator_design.md) | The fp16 accelerator |
+| [low_power_proposal.md](low_power_proposal.md) | Power savings for the accelerator |
+| [scaling_4096_proposal.md](scaling_4096_proposal.md) | Matrices up to 4096 × 4096 |

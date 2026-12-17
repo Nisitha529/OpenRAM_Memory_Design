@@ -10,6 +10,8 @@
 //   +prog=<file.hex>   program image, one 32-bit word per line (from sw/)
 //   +regs=<file>       where to dump the final register file
 //   +max_cycles=<n>    timeout
+//   +stall=<percent>   IDEAL only: freeze the pipeline in that share of the cycles, at
+//                      random (the same cycles in every run), to imitate slow memory
 //
 // Programs may store up to 8 performance counters at 0x3ff10.. (printed as Perf[n]).
 //
@@ -51,20 +53,34 @@ module tb_soc;
   endfunction
 
 `ifdef IDEAL
-  // ---------------- perfect memories ----------------
+  // ---------------- perfect memory ----------------
+  // One memory for instructions and data: an instruction that was just stored can
+  // be fetched in the next cycle.
   wire [31:0] pcf, instrf, readdatam;
   reg  [31:0] dmem [0:MEM_WORDS-1];
-  assign freeze = 1'b0;
+
+  // Random stalls from a fixed xorshift sequence
+  reg  [31:0] rnd = 32'h2545f491;
+  reg         stall_now = 0;
+  integer     stall_pct;
+  initial if (!$value$plusargs("stall=%d", stall_pct)) stall_pct = 0;
+  always @(negedge clk) begin
+    rnd = rnd ^ (rnd << 13);
+    rnd = rnd ^ (rnd >> 17);
+    rnd = rnd ^ (rnd << 5);
+    stall_now <= !rst && (rnd[15:0] % 100 < stall_pct);
+  end
+  assign freeze = stall_now;
 
   riscv_module core (
     .clk(clk), .reset(rst),
     .pcf(pcf), .instrf(instrf),
     .memwritem(memwritem), .aluresultm(aluresultm),
     .writedatam(writedatam), .wmaskm(wmaskm), .readdatam(readdatam),
-    .freeze(1'b0), .imem_addr(), .memreadm(memreadm),
+    .freeze(freeze), .imem_addr(), .memreadm(memreadm),
     .dreq_we(), .dreq_re(), .dreq_addr(), .dreq_wdata(), .dreq_wmask()
   );
-  assign instrf    = image[pcf[17:2]];
+  assign instrf    = dmem[pcf[17:2]];
   assign readdatam = dmem[aluresultm[17:2]];
   always @(posedge clk) if (memwritem)
     dmem[aluresultm[17:2]] <= merge(dmem[aluresultm[17:2]], writedatam, wmaskm);
@@ -101,13 +117,13 @@ module tb_soc;
   // ---- statistics: every request an L1 sends to L2 is an L1 miss, etc. ----
   integer l1i_miss = 0, l1d_miss = 0, l1d_wb = 0, l2_miss = 0, l2_wb = 0, dma_rd = 0, dma_wr = 0;
   always @(posedge clk) if (!rst) begin
-    if (soc.u_arb.i_go)             l1i_miss = l1i_miss + 1;
-    if (soc.u_arb.x_go &&  soc.u_arb.x_web) dma_rd = dma_rd + 1;
-    if (soc.u_arb.x_go && !soc.u_arb.x_web) dma_wr = dma_wr + 1;
-    if (soc.u_arb.d_go &&  soc.u_arb.d_web) l1d_miss = l1d_miss + 1;
-    if (soc.u_arb.d_go && !soc.u_arb.d_web) l1d_wb   = l1d_wb + 1;
-    if (!mem_csb && !mem_stall &&  mem_web) l2_miss  = l2_miss + 1;
-    if (!mem_csb && !mem_stall && !mem_web) l2_wb    = l2_wb + 1;
+    if (soc.u_arb.i_go)             l1i_miss <= l1i_miss + 1;
+    if (soc.u_arb.x_go &&  soc.u_arb.x_web) dma_rd <= dma_rd + 1;
+    if (soc.u_arb.x_go && !soc.u_arb.x_web) dma_wr <= dma_wr + 1;
+    if (soc.u_arb.d_go &&  soc.u_arb.d_web) l1d_miss <= l1d_miss + 1;
+    if (soc.u_arb.d_go && !soc.u_arb.d_web) l1d_wb   <= l1d_wb + 1;
+    if (!mem_csb && !mem_stall &&  mem_web) l2_miss  <= l2_miss + 1;
+    if (!mem_csb && !mem_stall && !mem_web) l2_wb    <= l2_wb + 1;
   end
 
   // The accelerator's DMA writes memory too: keep the shadow up to date
@@ -118,19 +134,22 @@ module tb_soc;
 `endif
 
   // ---- statistics common to both modes ----
+  // Counted until the program stores its result. All counters use non-blocking
+  // assignments and are read between clock edges, so every simulator prints the
+  // same numbers.
+  reg        done = 0;                       // the result has been stored ...
+  reg [31:0] result;                         // ... and this is its value
   integer loads = 0, stores = 0, frozen = 0;
-  always @(posedge clk) if (!rst) begin
-    cycles = cycles + 1;
-    if (freeze) frozen = frozen + 1;
+  always @(posedge clk) if (!rst && !done) begin
+    cycles <= cycles + 1;
+    if (freeze) frozen <= frozen + 1;
     else begin
-      if (memreadm)  loads  = loads + 1;
-      if (memwritem) stores = stores + 1;
+      if (memreadm)  loads  <= loads + 1;
+      if (memwritem) stores <= stores + 1;
     end
   end
 
   // ---- watch committed stores: keep the shadow memory, catch tohost ----
-  reg        done = 0;
-  reg [31:0] result;
   always @(posedge clk) if (!rst && memwritem && !freeze && !done) begin
     if (aluresultm[31:28] != 4'h4)          // not a memory-mapped device
       shadow[aluresultm[17:2]] <= merge(shadow[aluresultm[17:2]], writedatam, wmaskm);
@@ -162,11 +181,13 @@ module tb_soc;
     #(4*`CLK_HALF - 1); rst = 0;
 
     while (!done && cycles < max_cycles) @(posedge clk);
+    #1;                                      // let the counters settle
 
     $display("------------------------------------------------------------");
     $display("Program : %0s", prog);
 `ifdef IDEAL
-    $display("Mode    : ideal memories");
+    if (stall_pct > 0) $display("Mode    : ideal memories, %0d%% random stalls", stall_pct);
+    else               $display("Mode    : ideal memories");
 `else
     $display("Mode    : L1I + L1D + L2 + DRAM");
 `endif
@@ -179,7 +200,7 @@ module tb_soc;
       $display("Program : FAIL at check %0d (tohost = %0d)", result >> 1, result);
       errors = errors + 1;
     end
-    $display("Cycles  : %0d  (frozen by caches: %0d)", cycles, frozen);
+    $display("Cycles  : %0d  (frozen: %0d)", cycles, frozen);
     for (i = 0; i < 8; i = i + 1)
       if (shadow[PERF/4 + i] !== 32'd0)
         $display("Perf[%0d] : %0d", i, shadow[PERF/4 + i]);
