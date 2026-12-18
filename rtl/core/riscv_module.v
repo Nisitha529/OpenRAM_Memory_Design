@@ -1,6 +1,6 @@
 /*
   Name: RISC V RV32IM
-  Description: RV32IM without fence / ecall / ebreak; read-only counter CSRs
+  Description: RV32IM, Zicsr, machine mode with precise traps
                5 stage pipeline
                Hazard Unit is present for handling both control and data hazards
 
@@ -12,15 +12,20 @@
               drain. Divide by zero and -2^31 / -1 give the results the RISC-V
               specification defines (there are no traps)
 
-  CSRs (read-only, csr.v): cycle, instret (and their high words and m-mode
-  aliases) and mhartid = HART_ID. Read with csrr / rdcycle / rdinstret; writes
-  are ignored (no traps).
+  Traps (docs/core_roadmap_proposal.md, section 4): illegal instructions, ecall,
+  ebreak, misaligned loads, stores and jump targets, and bad CSR accesses trap to
+  mtvec. Faults are found by the end of execute and taken at the memory stage,
+  the commit point: older instructions finish, the faulty one and everything
+  younger have no effect, and a request leaving execute in that cycle is
+  blocked. mret and CSR writes also commit there and refetch what follows.
+  CSRs: csr.v (machine mode: mstatus, misa, mie, mtvec, mscratch, mepc, mcause,
+  mtval, mip, the counters, the ID registers).
 
   Loads and stores of bytes and half-words (lb lh lbu lhu sb sh):
     writedatam / dreq_wdata carry the store data already copied into its byte
     lanes, and wmaskm / dreq_wmask say which bytes to write (bit i = byte i).
     Memory always returns the aligned word; the core picks and extends the
-    byte or half-word itself. Misaligned accesses are not trapped.
+    byte or half-word itself. Misaligned accesses trap.
 
   CACHE: extra ports for synchronous memories / caches (answer one cycle later).
     freeze        - hold the whole pipeline (a cache has not answered yet)
@@ -79,7 +84,10 @@ module riscv_module #(
   wire [3:0]  wmaske;
   wire [2:0]  funct3e, funct3w;
   wire        mule, dive, mdstall;   // M extension
-  wire        validw;                // real instruction in writeback (instret)
+  wire        validd, misal_e, tgtmis_e, csr_exists_e, csr_ro_e;   // traps
+  wire        exc_e, redirect, trap_m, mret_m, commit_m, retire, csr_we, trap_now, mret_now;
+  wire [1:0]  tvalsel_e;
+  wire [3:0]  causem;
 
   // CACHE: the data request that should be served in the next cycle is the
   // execute-stage access (it moves to memory stage at the next edge). While
@@ -93,10 +101,23 @@ module riscv_module #(
   controller controller_01 (
     .clk           (clk),
     .reset         (reset),
-    .op            (instrd[6:0]),
-    .funct3        (instrd[14:12]),
-    .funct7b5      (instrd[30]),
-    .funct7b0      (instrd[25]),
+    .instr         (instrd),
+    .validd        (validd),
+    .misal_e       (misal_e),
+    .tgtmis_e      (tgtmis_e),
+    .csr_exists_e  (csr_exists_e),
+    .csr_ro_e      (csr_ro_e),
+    .exc_e         (exc_e),
+    .tvalsel_e     (tvalsel_e),
+    .redirect      (redirect),
+    .trap_m        (trap_m),
+    .mret_m        (mret_m),
+    .causem        (causem),
+    .commit_m      (commit_m),
+    .retire        (retire),
+    .csr_we        (csr_we),
+    .trap_now      (trap_now),
+    .mret_now      (mret_now),
     .eqe           (eqe),
     .lte           (lte),
     .ltue          (ltue),
@@ -120,8 +141,7 @@ module riscv_module #(
     .immsrcd        (immsrcd),
     .alucontrole   (alucontrole),
     .funct3e       (funct3e),
-    .funct3w       (funct3w),
-    .validw        (validw)
+    .funct3w       (funct3w)
   );
 
   hazardunit hazardunit_01 (
@@ -159,8 +179,23 @@ module riscv_module #(
     .funct3w       (funct3w),
     .mule          (mule),
     .dive          (dive),
-    .validw        (validw),
     .mdstall       (mdstall),
+    .validd        (validd),
+    .misal_e       (misal_e),
+    .tgtmis_e      (tgtmis_e),
+    .csr_exists_e  (csr_exists_e),
+    .csr_ro_e      (csr_ro_e),
+    .exc_e         (exc_e),
+    .tvalsel_e     (tvalsel_e),
+    .redirect      (redirect),
+    .trap_m        (trap_m),
+    .mret_m        (mret_m),
+    .causem        (causem),
+    .commit_m      (commit_m),
+    .retire        (retire),
+    .csr_we        (csr_we),
+    .trap_now      (trap_now),
+    .mret_now      (mret_now),
     .eqe           (eqe),
     .lte           (lte),
     .ltue          (ltue),

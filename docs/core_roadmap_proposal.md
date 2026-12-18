@@ -1,6 +1,6 @@
 # RISC-V Core Roadmap
 
-**Updated:** 2026-12-16
+**Updated:** 2026-12-18
 **Part of:** [ROADMAP.md](ROADMAP.md), which shows how the core fits with the other domains
 **Requirement IDs** (such as TRAP-1) come from `riscv_core_requirements.md`, kept in `MOODLE/Linux_kernel_development/`
 
@@ -22,12 +22,12 @@ The core used to have one job: start the matmul accelerator and wait. Now it has
 | Area | Today | Linux needs |
 |---|---|---|
 | Instructions | RV32IM, with byte and half-word accesses | Atomics, `fence.i`, and the system instructions |
-| Control registers | Cycle and instruction counters and the core ID, read-only | The full machine, supervisor and user sets, readable and writable |
-| Traps | None. `ecall` and illegal instructions are skipped. | Precise traps |
+| Control registers | The machine-mode set, the counters and the core ID | The supervisor and user sets as well |
+| Traps | Precise, in machine mode | Delegation to supervisor mode |
 | Interrupts | None | Timer, software and external |
 | Privilege | One mode | Machine, supervisor and user |
 | Virtual memory | None | Sv32 |
-| Official tests, real caches | 41 of 43 `rv32ui`, 8 of 8 `rv32um`, 0 of 10 `rv32ua` | All except `ma_data`, plus `rv32mi` and `rv32si` |
+| Official tests, real caches | 41 of 43 `rv32ui`, 8 of 8 `rv32um`, 0 of 10 `rv32ua`, 14 of 16 `rv32mi` | All except `ma_data`, `breakpoint` and `pmpaddr`, plus `rv32si` |
 
 ---
 
@@ -39,10 +39,9 @@ The core used to have one job: start the matmul accelerator and wait. Now it has
   checks the PC.
 - **The divider** could not be stopped once it had started: after a divide dropped halfway, the next one got the old
   answer (TRAP-5). It now has a cancel input, tested by `sim/run.sh divider` with thousands of dropped divides.
-- **Left for step 2:** the trap unit has to drive the cancel input. Today it is tied off, because nothing can cancel an
-  instruction yet.
+- Since step 2, a trap, `mret` or CSR write drives the cancel input.
 
-### Step 2: traps (milestone 1)
+### Step 2: traps (milestone 1): done
 
 - **What:** the core stops at a faulty instruction, records the cause, the PC and the address, and jumps to a handler.
   `mret` returns from it.
@@ -56,6 +55,22 @@ The core used to have one job: start the matmul accelerator and wait. Now it has
 - **Requirements:** ISA-2, ISA-3, TRAP-1 to TRAP-4, PRIV-3.
 
 **Done when:** `rv32mi` passes, except `breakpoint` and `pmpaddr`, which test optional features.
+
+**Result (2026-12-18):** done. `rv32mi` passes 14 of 16 in all three modes (perfect memory, random stalls, real caches);
+the two failures are `breakpoint` and `pmpaddr`, as planned.
+
+- The six rules in section 4 are built as written. There is no separate trap unit: the checks sit in the controller's
+  execute stage, and the commit logic in its memory stage.
+- `sw/test_trap.S` checks every cause, `mepc` and `mtval`, and rules 2, 3, 5 and 6 directly. Rule 4 is about
+  interrupts, so its test comes with step 3. The official tests now use
+  their own start-up code, which relies on traps.
+- Planted bugs: 13 deliberate mistakes in the trap logic. 11 were caught by the tests (the two store mistakes only
+  show on the real caches, where the request leaves execute). The other 2 cannot be seen today: they remove the cancel
+  from the divider and the multiplier, and the pipeline already empties execute in that same cycle. Interrupts will
+  make the cancel essential (step 3). The divider's own test already covers it.
+- Choices made while building: `mtvec` has direct mode only; `mstatus.MPP` always reads machine mode until user mode
+  exists (step 4); `ebreak` leaves `mtval` at 0; `wfi`, `fence` and `fence.i` act as no-ops for now.
+- **Still open from milestone 1:** the trace port and the comparison with Spike (simulation roadmap, step 3).
 
 ### Step 3: atomics, interrupts and `fence.i` (milestone 2)
 

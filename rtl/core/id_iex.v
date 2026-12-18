@@ -11,6 +11,7 @@ module id_iex(
   input      [4:0]  rdd,
   input      [31:0] immextd,
   input      [31:0] pcplus4d,
+  input      [31:0] instrd,
   output reg [31:0] rd1e,
   output reg [31:0] rd2e,
   output reg [31:0] pce,
@@ -18,7 +19,8 @@ module id_iex(
   output reg [4:0]  rs2e,
   output reg [4:0]  rde,
   output reg [31:0] immexte,
-  output reg [31:0] pcplus4e
+  output reg [31:0] pcplus4e,
+  output reg [31:0] instre    // its bits, for mtval when it is illegal
 );
 
   always @(posedge clk or posedge reset) begin
@@ -31,6 +33,7 @@ module id_iex(
       rde       <= 5'b0;
       immexte   <= 32'b0;
       pcplus4e  <= 32'b0;
+      instre    <= 32'b0;
     end
     else if (enable) begin
       if (clear) begin
@@ -42,6 +45,7 @@ module id_iex(
         rde       <= 5'b0;
         immexte   <= 32'b0;
         pcplus4e  <= 32'b0;
+        instre    <= 32'b0;
       end
       else begin
         rd1e      <= rd1d;
@@ -52,6 +56,7 @@ module id_iex(
         rde       <= rdd;
         immexte   <= immextd;
         pcplus4e  <= pcplus4d;
+        instre    <= instrd;
       end
     end
   end

@@ -20,7 +20,7 @@
 #   STALL=<percent> random pipeline stalls for ideal (default 0)
 #   MAX_CYCLES=<n> simulation timeout (default 500000)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
-# <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr).
+# <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap).
 set -e
 cd "$(dirname "$0")"
 ROOT=..
@@ -117,7 +117,7 @@ run_official() {  # [suite | suite/test] ...
   T=riscv-tests; LOGS=$BUILD/riscv-tests
   sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
   tests=""
-  for arg in ${@:-rv32ui rv32um rv32ua}; do
+  for arg in ${@:-rv32ui rv32um rv32ua rv32mi}; do
     case "$arg" in
       */*) [ -f $T/isa/$arg.S ] || { echo "no such test: $arg"; return 1; }; tests="$tests $arg" ;;
       *)   [ -d $T/isa/$arg ] || { echo "no such suite: $arg"; return 1; }
@@ -231,7 +231,7 @@ case "$1" in
     bad=""
     run_l1d     || bad="$bad l1d"
     run_divider || bad="$bad divider"
-    for p in test_core test_mem test_bytes test_muldiv test_csr; do
+    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap; do
       run_prog ideal  $p || bad="$bad $p(ideal)"
       run_prog cached $p || bad="$bad $p(cached)"
       if diff -q $BUILD/${p}_ideal.regs $BUILD/${p}_cached.regs >/dev/null; then

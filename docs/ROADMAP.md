@@ -1,6 +1,6 @@
 # Project Roadmap
 
-**Updated:** 2026-12-16
+**Updated:** 2026-12-18
 
 This page shows where the project is going and the path for each part of it. The linked documents hold the details.
 
@@ -63,15 +63,15 @@ accelerator  fp16 and low power, on their own branch ─► join after 8 ─► 
 
 Details: [core_roadmap_proposal.md](core_roadmap_proposal.md)
 
-**Today:** RV32IM, five stages, in order. Byte accesses, multiply and divide, and the counters are done. On the real
-caches it passes 41 of 43 official `rv32ui` tests and all 8 `rv32um` tests. It has no traps, atomics, interrupts or
-virtual memory.
+**Today:** RV32IM, five stages, in order. Byte accesses, multiply and divide, the counters, and machine-mode traps are
+done. On the real caches it passes 41 of 43 official `rv32ui` tests, all 8 `rv32um` tests and 14 of 16 `rv32mi` tests.
+It has no atomics, interrupts or virtual memory.
 
 | Step | Build | Requirements | Milestone | Status |
 |---|---|---|---|---|
-| 1 | Two small fixes: `jalr` clears bit 0 of its target; a running divide can be cancelled | ISA-1, TRAP-5 | 1 | **Done** (2026-12-16). Traps still have to drive the cancel. |
-| 2 | Traps, the machine-mode registers, and `ecall`, `ebreak`, `mret`, `wfi` | ISA-2, ISA-3, TRAP-1 to 4, PRIV-3 | 1 | **Next** |
-| 3 | Atomics, interrupts, `fence.i` | ISA-4, ISA-5, TRAP-6 | 2 | To do |
+| 1 | Two small fixes: `jalr` clears bit 0 of its target; a running divide can be cancelled | ISA-1, TRAP-5 | 1 | **Done** (2026-12-16). Traps drive the cancel since step 2. |
+| 2 | Traps, the machine-mode registers, and `ecall`, `ebreak`, `mret`, `wfi` | ISA-2, ISA-3, TRAP-1 to 4, PRIV-3 | 1 | **Done** (2026-12-18). `rv32mi` passes except the two tests of optional features. |
+| 3 | Atomics, interrupts, `fence.i` | ISA-4, ISA-5, TRAP-6 | 2 | **Next** |
 | 4 | Access faults and user mode | TRAP-7, PRIV-1 | 3, 4 | To do |
 | 5 | Supervisor mode and Sv32 virtual memory | ISA-7, PRIV-2 to 4, VM-1 to 9 | 5 | To do |
 | 6 | `misa` and `time` as OpenSBI expects them | PRIV-5, PRIV-6 | 6 | To do |
@@ -102,7 +102,7 @@ The experiments ran on 2026-12-16 in a scratch copy. None of this is in the repo
 
 | Step | Build | Requirements | Milestone |
 |---|---|---|---|
-| 1 | Trace port: report every finished instruction | SOC-6 | 1 |
+| 1 | Trace port: report every finished instruction | SOC-6 | 1 (**next**: the last part of milestone 1) |
 | 2 | Timer compatible with SiFive's CLINT | SOC-1 | 2 |
 | 3 | QEMU's address map, a 16550 console, and an interrupt controller compatible with SiFive's PLIC | SOC-2, SOC-3 | 3 |
 | 4 | Configurable reset address, boot code, device tree | SOC-4, SOC-5 | 4 |
@@ -162,8 +162,8 @@ stalls, and the real caches.
 | Step | Build | Milestone | Status |
 |---|---|---|---|
 | 1 | Verilator in `sim/run.sh` | – | **Done** (2026-12-16) |
-| 2 | The official RISC-V tests in `sim/` | 1 | **Done** (2026-12-16). The machine-mode suite `rv32mi` joins when traps exist. |
-| 3 | Compare every finished instruction with the Spike simulator, through the trace port | 1 onwards | To do |
+| 2 | The official RISC-V tests in `sim/` | 1 | **Done** (2026-12-16). The machine-mode suite `rv32mi` joined with traps (2026-12-18). |
+| 3 | Compare every finished instruction with the Spike simulator, through the trace port | 1 onwards | **Next** |
 | 4 | A timer interrupt every few hundred cycles during the tests, plus random stalls | 2 | The random stalls are done |
 | 5 | A dedicated Verilator program with a console and a memory loader, for booting Linux | 3, 4 | To do |
 | 6 | Compare the out-of-order core with the in-order core | 10 | To do |
@@ -221,8 +221,8 @@ larger caches and 64 MB of RAM are for simulation and FPGA only.
 
 These three jobs do not depend on each other:
 
-1. **Core:** build traps (milestone 1). The official tests and the two small fixes are in place. Agree the trap rules
-   first (core roadmap, section 4).
+1. **Core:** finish milestone 1 with the trace port and a comparison with Spike. The traps are done (2026-12-18).
+   Then milestone 2: atomics, interrupts, `fence.i`.
 2. **Software:** build the patched kernel in QEMU (milestone 7). It carries the biggest unknown, so learn early whether
    it works.
 3. **Chip:** tag today's version and start the OpenLane run one night.
@@ -236,7 +236,7 @@ The write-through L1D is a good fourth job. It is small, already proven in an ex
 | Risk | What we do about it |
 |---|---|
 | Rust on 32-bit RISC-V is not supported upstream | Do milestone 7 early; the C driver is the fallback |
-| A fault that fails to stop a younger store corrupts memory silently | Agree the trap rules first (core roadmap, section 4), and compare with Spike from milestone 1 |
+| A fault that fails to stop a younger store corrupts memory silently | The trap rules (core roadmap, section 4) are built, and `test_trap` checks this case on the real caches. Compare with Spike from milestone 1. |
 | Traps, virtual memory and out-of-order get mixed up | Follow the milestone order, and finish each one before starting the next |
 | The accelerator plans drift away from what Linux needs | Accelerator steps 3 and 4 merge only after milestones 8 and 9 |
 

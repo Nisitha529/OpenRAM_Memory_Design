@@ -6,6 +6,11 @@ module c_id_iex(
   input              jalrd,      // JALR in decode
   input              divd,       // M extension: divide / remainder in decode
   input              validd,     // a real instruction (not a bubble) in decode
+  input              excd,       // decode found a trap: illegal, ecall or ebreak
+  input       [3:0]  caused,     // its cause
+  input              mretd,      // mret
+  input              csrd,       // CSR instruction
+  input              csrwrd,     // ... that writes its CSR
   input       [2:0]  funct3d,    // branch type in decode
   input              regwrited,
   input              memwrited,
@@ -26,6 +31,11 @@ module c_id_iex(
   output reg         jalre,      // JALR in execute
   output reg         dive,       // divide / remainder in execute
   output reg         valide,     // a real instruction in execute
+  output reg         exce,
+  output reg  [3:0]  causee,
+  output reg         mrete,
+  output reg         csre,
+  output reg         csrwre,
   output reg  [2:0]  funct3e     // branch type in execute
 );
 
@@ -42,6 +52,11 @@ module c_id_iex(
       jalre        <= 0;
       dive         <= 0;
       valide       <= 0;
+      exce         <= 0;
+      causee       <= 0;
+      mrete        <= 0;
+      csre         <= 0;
+      csrwre       <= 0;
       funct3e      <= 0;
     end
     else if (enable && clear) begin
@@ -56,6 +71,11 @@ module c_id_iex(
       jalre        <= 0;
       dive         <= 0;
       valide       <= 0;
+      exce         <= 0;
+      causee       <= 0;
+      mrete        <= 0;
+      csre         <= 0;
+      csrwre       <= 0;
       funct3e      <= 0;
     end
     else if (enable) begin
@@ -70,6 +90,11 @@ module c_id_iex(
       jalre        <= jalrd;
       dive         <= divd;
       valide       <= validd;
+      exce         <= excd;
+      causee       <= caused;
+      mrete        <= mretd;
+      csre         <= csrd;
+      csrwre       <= csrwrd;
       funct3e      <= funct3d;
     end
   end

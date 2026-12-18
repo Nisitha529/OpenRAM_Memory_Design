@@ -6,6 +6,8 @@ module if_id(
   input      [31:0] instrf,
   input      [31:0] pcf,
   input      [31:0] pcplus4f,
+  output reg        validd,   // a fetched instruction, not a bubble (the all-zero
+                              // word is an illegal instruction, so it cannot mark one)
   output reg [31:0] instrd,
   output reg [31:0] pcd,
   output reg [31:0] pcplus4d
@@ -16,15 +18,18 @@ module if_id(
       instrd     <= 0;
       pcd        <= 0;
       pcplus4d   <= 0;
+      validd     <= 0;
     end else if (enable) begin
       if (clear) begin
         instrd     <= 0;
         pcd        <= 0;
         pcplus4d   <= 0;
+        validd     <= 0;
       end else begin
         instrd     <= instrf;
         pcd        <= pcf;
         pcplus4d   <= pcplus4f;
+        validd     <= 1'b1;
       end
     end
   end

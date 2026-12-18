@@ -2,10 +2,11 @@
 #   make SUITES="rv32ui rv32um"
 PREFIX ?= riscv64-unknown-elf-
 BUILD  ?= ../build/riscv-tests
-SUITES ?= rv32ui rv32um rv32ua
+SUITES ?= rv32ui rv32um rv32ua rv32mi
+# The official start-up code (env/p) with our memory map (link.ld)
 FLAGS   = -march=rv32ima -mabi=ilp32 -static -mcmodel=medany -nostdlib -nostartfiles \
-          -Inotrap -Iisa/macros/scalar -T notrap/link.ld
-COMMON  = notrap/riscv_test.h notrap/link.ld isa/macros/scalar/test_macros.h
+          -Ienv/p -Iisa/macros/scalar -T link.ld
+COMMON  = env/p/riscv_test.h env/encoding.h link.ld isa/macros/scalar/test_macros.h
 
 all: $(foreach s,$(SUITES),$(patsubst isa/$(s)/%.S,$(BUILD)/$(s)-%.hex,$(wildcard isa/$(s)/*.S)))
 

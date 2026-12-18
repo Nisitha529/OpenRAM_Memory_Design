@@ -1,36 +1,55 @@
 module controller(
-  input        clk,
-  input        reset,
-  input  [6:0] op,
-  input  [2:0] funct3,
-  input        funct7b5,
-  input        funct7b0,      // instr[25]: M extension
-  input        eqe,          // branch comparator (execute stage)
-  input        lte,
-  input        ltue,
-  input        flushe,
-  input        freeze,        // CACHE: hold all pipeline registers
-  input        mdstall,       // divide busy: hold execute, bubble into memory
-  output       mule,          // M extension: multiply in execute
-  output       dive,          // M extension: divide / remainder in execute
-  output       resultsrce0,
-  output [1:0] resultsrcw,
-  output       memwritee,     // CACHE: store in execute (next data request)
-  output       memreade,      // CACHE: load in execute
-  output       memwritem,
-  output       memreadm,      // CACHE: load in memory stage
-  output       pcjalsrce,
-  output       pcsrce,
-  output       alusrcae,
-  output [1:0] alusrcbe,
-  output       regwritem,
-  output       regwritew,
-  output [2:0] immsrcd,
-  output [3:0] alucontrole,
-  output [2:0] funct3e,       // branch type / store size in execute
-  output [2:0] funct3w,       // load size and sign in writeback
-  output       validw         // a real instruction in writeback (instret)
+  input         clk,
+  input         reset,
+  input  [31:0] instr,         // decode stage
+  input         validd,        // decode holds a fetched instruction (not a bubble)
+  input         eqe,           // branch comparator (execute stage)
+  input         lte,
+  input         ltue,
+  input         flushe,
+  input         freeze,        // CACHE: hold all pipeline registers
+  input         mdstall,       // divide busy: hold execute, bubble into memory
+  // execute-stage facts from the datapath, for traps
+  input         misal_e,       // the load / store address is not aligned to its size
+  input         tgtmis_e,      // the branch / jump target is not 4-byte aligned
+  input         csr_exists_e,  // the CSR address names a CSR that exists
+  input         csr_ro_e,      // ... in the read-only range
+  output        mule,          // M extension: multiply in execute
+  output        dive,          // M extension: divide / remainder in execute
+  output        resultsrce0,
+  output [1:0]  resultsrcw,
+  output        memwritee,     // CACHE: store request from execute (none if it traps)
+  output        memreade,      // CACHE: load request from execute (none if it traps)
+  output        memwritem,
+  output        memreadm,      // CACHE: load in memory stage
+  output        pcjalsrce,
+  output        pcsrce,
+  output        alusrcae,
+  output [1:0]  alusrcbe,
+  output        regwritem,
+  output        regwritew,
+  output [2:0]  immsrcd,
+  output [3:0]  alucontrole,
+  output [2:0]  funct3e,       // branch type / store size in execute
+  output [2:0]  funct3w,       // load size and sign in writeback
+  // traps
+  output        exc_e,         // the instruction in execute traps
+  output [1:0]  tvalsel_e,     // its mtval: 00 zero, 01 instruction bits, 10 address, 11 target
+  output        redirect,      // the memory stage commits a trap, mret or CSR write now
+  output        trap_m,        // the memory stage holds a trapping instruction
+  output        mret_m,        // ... an mret
+  output [3:0]  causem,        // the trap cause
+  output        commit_m,      // ... an instruction that will commit
+  output        retire,        // an instruction commits now (instret)
+  output        csr_we,        // a CSR write commits now
+  output        trap_now,      // a trap is taken now
+  output        mret_now       // an mret is taken now
 );
+
+  // ---------------- decode ----------------
+  wire [6:0] op     = instr[6:0];
+  wire [2:0] funct3 = instr[14:12];
+  wire [6:0] funct7 = instr[31:25];
 
   wire [1:0] aluopd;
   wire [1:0] resultsrcd, resultsrce, resultsrcm;
@@ -43,7 +62,12 @@ module controller(
   wire [2:0] funct3m;
   wire       muldivd;        // M extension instruction (R-type, funct7 = 0000001)
   wire       divd;
-  wire       valide, validm;  // real instruction, not a bubble (instret)
+  wire       valide, validm;  // real instruction, not a bubble
+  wire       exce_d;          // decode-stage trap carried into execute
+  wire [3:0] causee;
+  wire       mrete, csre, csrwre;
+  wire       excm, mretm, csrwm;
+  wire       memwritee_raw;
 
   maindec md (
     .op         (op),
@@ -62,13 +86,52 @@ module controller(
     .opb5       (op[5]),
     .opb3       (op[3]),
     .funct3     (funct3),
-    .funct7b5   (funct7b5),
-    .funct7b0   (funct7b0),
+    .funct7b5   (instr[30]),
+    .funct7b0   (instr[25]),
     .aluop      (aluopd),
     .alucontrol (alucontrold),
     .aluword    (),             // RV64 only: constant 0 at DATA_WIDTH = 32
     .muldiv     (muldivd)
   );
+
+  // Which instructions exist: RV32I, M, Zicsr, fence / fence.i and the machine-mode
+  // system instructions. Everything else, including any compressed encoding and the
+  // all-zero word, is an illegal instruction. Atomics (milestone 2) and supervisor
+  // instructions (milestone 5) are illegal until they are built.
+  localparam OP_SYSTEM = 7'b1110011;
+  localparam ECALL  = 32'h0000_0073, EBREAK = 32'h0010_0073,
+             MRET   = 32'h3020_0073, WFI    = 32'h1050_0073;
+  reg legal;
+  always @(*) begin
+    case (op)
+      7'b0000011: legal = (funct3 != 3'b011) && (funct3 != 3'b110) && (funct3 != 3'b111); // loads
+      7'b0001111: legal = (funct3 == 3'b000) || (funct3 == 3'b001);                       // fence, fence.i
+      7'b0010011: legal = (funct3 == 3'b001) ? (funct7 == 7'b0000000) :                   // slli: shamt < 32
+                          (funct3 == 3'b101) ? (funct7 == 7'b0000000 || funct7 == 7'b0100000) : 1'b1;
+      7'b0010111, 7'b0110111, 7'b1101111: legal = 1'b1;                                   // auipc, lui, jal
+      7'b0100011: legal = (funct3 == 3'b000) || (funct3 == 3'b001) || (funct3 == 3'b010); // stores
+      7'b0110011: legal = (funct7 == 7'b0000000) || (funct7 == 7'b0000001) ||             // ALU, M
+                          (funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101)); // sub, sra
+      7'b1100011: legal = (funct3 != 3'b010) && (funct3 != 3'b011);                       // branches
+      7'b1100111: legal = (funct3 == 3'b000);                                             // jalr
+      OP_SYSTEM:  legal = (funct3 == 3'b000) ? (instr == ECALL || instr == EBREAK ||
+                                                instr == MRET  || instr == WFI)
+                                             : (funct3 != 3'b100);  // CSR: address checked in execute
+      default:    legal = 1'b0;
+    endcase
+  end
+
+  wire ecalld  = (instr == ECALL);
+  wire ebreakd = (instr == EBREAK);
+  wire mretd   = validd && (instr == MRET);
+  wire excd    = validd && (!legal || ecalld || ebreakd);
+  wire [3:0] caused = !legal ? 4'd2 : (ebreakd ? 4'd3 : 4'd11);
+  // CSR instructions: csrrw / csrrwi always write; the others only if rs1 / uimm != 0
+  wire csrd    = validd && legal && (op == OP_SYSTEM) && (funct3 != 3'b000);
+  wire csrwrd  = csrd && ((funct3[1:0] == 2'b01) || (instr[19:15] != 5'd0));
+  // An instruction that traps in decode does nothing else. Of the system
+  // instructions only the CSR instructions write a register.
+  wire okd     = validd && !excd;
 
   // M extension: funct3[2] = 0 multiply (mul mulh mulhsu mulhu),
   //              funct3[2] = 1 divide   (div divu rem remu).
@@ -83,24 +146,27 @@ module controller(
   c_id_iex pipreg_d_to_e (
     .clk         (clk),
     .reset       (reset),
-    .clear       (flushe),
-    .enable      (~freeze & ~mdstall),
-    .jalrd       (op == 7'b1100111),
-    .divd        (divd),
-    // Every 32-bit RISC-V instruction has op[1:0] = 11. A bubble in decode is
-    // the all-zero word (if_id clear, or reset), so it is not counted.
-    .validd      (op[1:0] == 2'b11),
+    .clear       (flushe | redirect),
+    .enable      (redirect | (~freeze & ~mdstall)),
+    .jalrd       (okd && op == 7'b1100111),
+    .divd        (okd && divd),
+    .validd      (validd),
+    .excd        (excd),
+    .caused      (caused),
+    .mretd       (mretd),
+    .csrd        (csrd),
+    .csrwrd      (csrwrd),
     .funct3d     (funct3),
-    .regwrited   (regwrited),
-    .memwrited   (memwrited),
-    .jumpd       (jumpd),
-    .branchd     (branchd),
+    .regwrited   (okd && regwrited && (op != OP_SYSTEM || csrd)),
+    .memwrited   (okd && memwrited),
+    .jumpd       (okd && jumpd),
+    .branchd     (okd && branchd),
     .alusrcad    (alusrcad),
     .alusrcbd    (alusrcbd),
-    .resultsrcd  (resultsrcd),
+    .resultsrcd  (okd ? resultsrcd : 2'b00),
     .alucontrold (alucontrold),
     .regwritee   (regwritee),
-    .memwritee   (memwritee),
+    .memwritee   (memwritee_raw),
     .jumpe       (jumpe),
     .branche     (branche),
     .alusrcae    (alusrcae),
@@ -110,43 +176,15 @@ module controller(
     .jalre       (jalre),
     .dive        (dive),
     .valide      (valide),
+    .exce        (exce_d),
+    .causee      (causee),
+    .mrete       (mrete),
+    .csre        (csre),
+    .csrwre      (csrwre),
     .funct3e     (funct3e)
   );
 
-  // While a divide runs, execute holds it and the memory stage gets bubbles.
-  c_iex_im pipreg_e_to_m (
-    .clk         (clk),
-    .reset       (reset),
-    .clear       (mdstall),
-    .enable      (~freeze),
-    .regwritee   (regwritee),
-    .memwritee   (memwritee),
-    .resultsrce  (resultsrce),
-    .funct3e     (funct3e),
-    .valide      (valide),
-    .regwritem   (regwritem),
-    .memwritem   (memwritem),
-    .resultsrcm  (resultsrcm),
-    .funct3m     (funct3m),
-    .validm      (validm)
-  );
-
-  c_im_iw pipreg_m_to_w (
-    .clk         (clk),
-    .reset       (reset),
-    .enable      (~freeze),
-    .regwritem   (regwritem),
-    .resultsrcm  (resultsrcm),
-    .funct3m     (funct3m),
-    .validm      (validm),
-    .regwritew   (regwritew),
-    .resultsrcw  (resultsrcw),
-    .funct3w     (funct3w),
-    .validw      (validw)
-  );
-
-  assign resultsrce0  = resultsrce[0];
-  assign mule         = (resultsrce == 2'b11);
+  // ---------------- execute ----------------
   // Branch condition, resolved in execute with the execute-stage funct3 (the
   // original used the decode-stage one, i.e. the *next* instruction's), from
   // the dedicated comparator in the datapath:
@@ -161,13 +199,84 @@ module controller(
       default: cond = 1'b0;
     endcase
   end
-  assign branchop     = cond ^ funct3e[0];
-  assign pcsrce       = (branche & branchop) | jumpe;
+  assign branchop  = cond ^ funct3e[0];
+  assign pcsrce    = (branche & branchop) | jumpe;
   // FIX: select the JALR target (rs1 + imm) when the JALR is in *execute*.
   // The original decoded this from the decode-stage opcode, so JALR jumped to
   // PC + imm unless another JALR happened to be in decode at the same time.
-  assign pcjalsrce    = jalre;
-  assign memreade     = (resultsrce == 2'b01);
+  assign pcjalsrce = jalre;
+
+  wire loade   = (resultsrce == 2'b01);
+  wire ldmis   = loade & misal_e;                       // cause 4
+  wire stmis   = memwritee_raw & misal_e;               // cause 6
+  wire jmpmis  = pcsrce & tgtmis_e;                     // cause 0, on the jump itself
+  wire csrbad  = csre & (~csr_exists_e | (csrwre & csr_ro_e));   // cause 2
+  assign exc_e = exce_d | ldmis | stmis | jmpmis | csrbad;
+  wire [3:0] cause_e = exce_d ? causee : csrbad ? 4'd2 : jmpmis ? 4'd0 : ldmis ? 4'd4 : 4'd6;
+  assign tvalsel_e = (exce_d && causee == 4'd2) || csrbad ? 2'b01 :
+                     jmpmis                              ? 2'b11 :
+                     (ldmis | stmis)                     ? 2'b10 : 2'b00;
+
+  // Rule 3: a request leaves execute only if this instruction does not trap and
+  // nothing older is being committed with a redirect in this very cycle.
+  assign memreade  = loade & ~exc_e & ~redirect;
+  assign memwritee = memwritee_raw & ~exc_e & ~redirect;
+
+  // While a divide runs, execute holds it and the memory stage gets bubbles. A
+  // redirect drops whatever is in execute.
+  c_iex_im pipreg_e_to_m (
+    .clk         (clk),
+    .reset       (reset),
+    .clear       (mdstall | redirect),
+    .enable      (~freeze),
+    .regwritee   (regwritee & ~exc_e),
+    .memwritee   (memwritee_raw & ~exc_e),
+    .resultsrce  (exc_e ? 2'b00 : resultsrce),
+    .funct3e     (funct3e),
+    .valide      (valide),
+    .exce        (exc_e),
+    .causee      (cause_e),
+    .mrete       (mrete & ~exc_e),
+    .csrwe       (csrwre & ~exc_e),
+    .regwritem   (regwritem),
+    .memwritem   (memwritem),
+    .resultsrcm  (resultsrcm),
+    .funct3m     (funct3m),
+    .validm      (validm),
+    .excm        (excm),
+    .causem      (causem),
+    .mretm       (mretm),
+    .csrwm       (csrwm)
+  );
+
+  // ---------------- memory stage: the commit point ----------------
+  // Rule 2: a trap is taken when the faulty instruction is here. Everything older
+  // has left; everything younger is dropped. mret and CSR writes also redirect:
+  // fetching starts again behind them (rule 5), so no later instruction can see
+  // the old state. Nothing happens while the pipeline is frozen.
+  assign trap_m   = validm & excm;
+  assign mret_m   = validm & mretm;
+  assign commit_m = validm & ~excm;
+  assign redirect = ~freeze & (trap_m | mret_m | (validm & csrwm));
+  assign retire   = ~freeze & commit_m;
+  assign csr_we   = ~freeze & validm & csrwm;
+  assign trap_now = ~freeze & trap_m;
+  assign mret_now = ~freeze & mret_m;
+
+  c_im_iw pipreg_m_to_w (
+    .clk         (clk),
+    .reset       (reset),
+    .enable      (~freeze),
+    .regwritem   (regwritem),
+    .resultsrcm  (resultsrcm),
+    .funct3m     (funct3m),
+    .regwritew   (regwritew),
+    .resultsrcw  (resultsrcw),
+    .funct3w     (funct3w)
+  );
+
+  assign resultsrce0  = resultsrce[0];
+  assign mule         = (resultsrce == 2'b11);
   assign memreadm     = (resultsrcm == 2'b01);
 
 endmodule

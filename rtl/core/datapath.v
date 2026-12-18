@@ -15,8 +15,24 @@ module datapath #(
   input      [2:0]  funct3w,      // load size and sign in writeback
   input             mule,         // M extension: multiply in execute
   input             dive,         // M extension: divide / remainder in execute
-  input             validw,       // a real instruction in writeback (instret)
   output            mdstall,      // divide busy: hold F/D/E, bubble into M
+  // traps (see controller.v and csr.v)
+  output            validd,       // decode holds a fetched instruction
+  output            misal_e,      // execute: load / store address not aligned to its size
+  output            tgtmis_e,     // execute: branch / jump target not 4-byte aligned
+  output            csr_exists_e, // execute: the CSR exists
+  output            csr_ro_e,     // execute: ... and is read-only
+  input             exc_e,        // execute: the instruction traps
+  input      [1:0]  tvalsel_e,    // ... and its mtval
+  input             redirect,     // commit point: fetch from redirectpc, drop F/D/E
+  input             trap_m,       // ... the instruction there traps
+  input             mret_m,       // ... it is an mret
+  input      [3:0]  causem,
+  input             commit_m,
+  input             retire,
+  input             csr_we,
+  input             trap_now,
+  input             mret_now,
   output            eqe,          // TIMING: rs1 == rs2 (forwarded operands)
   output            lte,          // TIMING: rs1 <  rs2, signed
   output            ltue,         // TIMING: rs1 <  rs2, unsigned
@@ -57,6 +73,9 @@ module datapath #(
   wire [31:0] resultw;
   wire [31:0] divresulte, exresulte, mulresultw;
   wire [31:0] csrdatae;
+  wire [31:0] instre, xdatae, xdatam, pcnormal, redirectpc, mtvec, mepc;
+  wire [31:0] csrsrce, csrwdatae, tvale;
+  wire [11:0] csraddrm;
   wire [4:0]  rdd;
 
   // fetch stage
@@ -74,21 +93,27 @@ module datapath #(
     .d0       (pcplus4f),
     .d1       (branjumptargete),
     .s        (pcsrce),
-    .y        (pcnextf)
+    .y        (pcnormal)
   );
+
+  // A redirect from the commit point wins over everything in the younger stages:
+  // a trap goes to the handler, mret back to mepc, a CSR write to the next
+  // instruction (fetched again, so that it sees the new value).
+  assign redirectpc = trap_m ? mtvec : (mret_m ? mepc : pcplus4m);
+  assign pcnextf    = redirect ? redirectpc : pcnormal;
 
   flopenr u_if(
     .clk      (clk),
     .reset    (reset),
-    .en       (~stallf & ~freeze & ~mdstall),
+    .en       (redirect | (~stallf & ~freeze & ~mdstall)),
     .d        (pcnextf),
     .q        (pcf)
   );
 
   // CACHE: a synchronous memory needs the address one cycle early. That is the
   // next PC, unless the PC is being held (load-use stall, cache freeze or a
-  // running divide).
-  assign imem_addr = (stallf | freeze | mdstall) ? pcf : pcnextf;
+  // running divide) and no redirect overrides the hold.
+  assign imem_addr = (freeze | (~redirect & (stallf | mdstall))) ? pcf : pcnextf;
 
   adder u_pcadd4(
     .a        (pcf),
@@ -100,11 +125,12 @@ module datapath #(
   if_id u_if_id(
     .clk       (clk),
     .reset     (reset),
-    .clear     (flushd),
-    .enable    (~stalld & ~freeze & ~mdstall),
+    .clear     (flushd | redirect),
+    .enable    (redirect | (~stalld & ~freeze & ~mdstall)),
     .instrf    (instrf),
     .pcf       (pcf),
     .pcplus4f  (pcplus4f),
+    .validd    (validd),
     .instrd    (instrd),
     .pcd       (pcd),
     .pcplus4d  (pcplus4d)
@@ -137,8 +163,10 @@ module datapath #(
   id_iex u_id_iex(
     .clk        (clk),
     .reset      (reset),
-    .clear      (flushe),
-    .enable     (~freeze & ~mdstall),
+    .clear      (flushe | redirect),
+    .enable     (redirect | (~freeze & ~mdstall)),
+    .instrd     (instrd),
+    .instre     (instre),
     .rd1d       (rd1d),
     .rd2d       (rd2d),
     .pcd        (pcd),
@@ -180,15 +208,34 @@ module datapath #(
     .y   (writedatae)
   );
 
-  // CSR read: the counters and mhartid, addressed by the I-type immediate.
-  // An instruction retires when it leaves writeback (valid, not frozen).
+  // CSRs: read in execute (addressed by the I-type immediate), written at the
+  // commit point together with the trap state (csr.v).
   csr #(.HART_ID(HART_ID)) u_csr(
-    .clk     (clk),
-    .reset   (reset),
-    .addr    (immexte[11:0]),
-    .retire  (validw & ~freeze),
-    .rdata   (csrdatae)
+    .clk      (clk),
+    .reset    (reset),
+    .raddr    (immexte[11:0]),
+    .rdata    (csrdatae),
+    .exists   (csr_exists_e),
+    .readonly (csr_ro_e),
+    .commit_m (commit_m),
+    .retire   (retire),
+    .we       (csr_we),
+    .waddr    (csraddrm),
+    .wdata    (xdatam),
+    .trap     (trap_now),
+    .cause    (causem),
+    .epc      (pcplus4m - 32'd4),
+    .tval     (xdatam),
+    .mret     (mret_now),
+    .mtvec    (mtvec),
+    .mepc     (mepc)
   );
+
+  // Value a CSR instruction writes: rs1 or the 5-bit immediate (funct3[2]),
+  // written as is (csrrw), set into the old value (csrrs) or cleared from it (csrrc).
+  assign csrsrce   = funct3e[2] ? {27'd0, rs1e} : srcaefor;
+  assign csrwdatae = (funct3e[1:0] == 2'b01) ? csrsrce :
+                     (funct3e[1:0] == 2'b10) ? (csrdatae | csrsrce) : (csrdatae & ~csrsrce);
 
   // alusrcb: 00 rs2, 01 immediate, 10 PC target (auipc), 11 CSR value
   mux4 u_srcbmux(
@@ -231,6 +278,19 @@ module datapath #(
     .wmask     (wmaske)
   );
 
+  // Traps found in execute (controller.v combines them): a load or store address
+  // that is not aligned to its size, and a taken branch or jump to an address that
+  // is not 4-byte aligned. mtval: the instruction bits (illegal instruction), the
+  // address or the target; the controller selects.
+  assign misal_e  = (funct3e[1:0] == 2'b01 && aluresulte[0]) ||
+                    (funct3e[1:0] == 2'b10 && aluresulte[1:0] != 2'b00);
+  assign tgtmis_e = branjumptargete[1];
+  assign tvale    = (tvalsel_e == 2'b01) ? instre :
+                    (tvalsel_e == 2'b10) ? aluresulte :
+                    (tvalsel_e == 2'b11) ? branjumptargete : 32'd0;
+  // One register carries mtval for a trapping instruction, or else the CSR value
+  assign xdatae   = exc_e ? tvale : csrwdatae;
+
   // M extension: multiply (execute -> memory -> writeback) and divide (held in
   // execute until done), see muldiv.v. Both take the forwarded rs1 / rs2.
   muldiv u_muldiv(
@@ -239,7 +299,7 @@ module datapath #(
     .freeze      (freeze),
     .mule        (mule),
     .dive        (dive),
-    .cancel      (1'b0),        // nothing cancels execute yet; traps will (docs/ROADMAP.md)
+    .cancel      (redirect),    // a trap, mret or CSR write drops execute (rule 6)
     .funct3e     (funct3e),
     .srcae       (srcaefor),
     .srcbe       (writedatae),
@@ -263,6 +323,10 @@ module datapath #(
     .wmaske      (wmaske),
     .rde         (rde),
     .pcplus4e    (pcplus4e),
+    .xdatae      (xdatae),
+    .csraddre    (immexte[11:0]),
+    .xdatam      (xdatam),
+    .csraddrm    (csraddrm),
     .aluresulm   (aluresultm),
     .writedatm   (writedatam),
     .wmaskm      (wmaskm),

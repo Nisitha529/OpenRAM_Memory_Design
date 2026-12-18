@@ -1,11 +1,11 @@
-// test_csr.S - read-only CSRs: cycle, instret (+ high words, m-mode aliases),
-// mhartid; unknown CSRs read 0; writes are ignored; ecall / ebreak do nothing.
+// test_csr.S - counters and IDs: cycle, instret (+ high words, m-mode aliases),
+// mhartid; a written CSR is read back at once; mcycle can be set.
+// Traps, illegal CSR accesses, ecall and ebreak: test_trap.S.
 //
-// instret: the difference of two reads counts the first reading instruction
-// and every instruction between the two reads (see csr.v). Each block below
-// starts with two plain instructions, so the ones in memory and writeback at
-// the first read are real instructions, and ends with two plain instructions
-// for the same reason at the second read. Bubbles must not be counted:
+// instret: a read returns the number of instructions committed before the
+// reader (see csr.v), so the difference of two reads counts the first reading
+// instruction and every instruction between the two reads. Bubbles must not be
+// counted:
 //   - two instructions flushed by a taken branch
 //   - the load-use bubble after a load and after a multiply
 //   - the 33 bubbles a divide sends into the memory stage
@@ -32,7 +32,7 @@ _start:
   li   t0, 0x12345678
   sw   t0, 0(s3)
 
-  // ---- 1. mhartid, unknown CSR, forwarding of a CSR value ----
+  // ---- 1. mhartid, forwarding of a CSR value, a CSR written and read back ----
   csrr a0, mhartid
   CHECK a0, 0, 1
   csrr a0, mhartid
@@ -41,9 +41,11 @@ _start:
   li   gp, 3
   csrr a0, mhartid
   bne  a0, x0, fail            // ... and by the branch comparator
-  csrr a0, 0x7c0               // not implemented: reads 0
-  CHECK a0, 0, 4
-  csrrsi a0, mhartid, 5        // immediate forms read too
+  li   t0, 0x5a5a1234
+  csrw mscratch, t0
+  csrr a0, mscratch            // the instruction right after the write
+  CHECK a0, 0x5a5a1234, 4
+  csrrsi a0, mhartid, 0        // immediate form, uimm = 0: a read, not a write
   CHECK a0, 0, 5
 
   // ---- 2. cycle ----
@@ -64,14 +66,14 @@ _start:
   rdcycle s5
   sub  s6, s5, s4
   CHECK_RANGE s6, 34, 160, 9
-  li   t0, 0xffff
-  rdcycle s4
-  csrrs s5, cycle, t0          // a write attempt: ignored, still reads
-  csrrw x0, mcycle, t0         // a pure write: ignored
+  li   t0, 0x01000000
+  csrw mcycle, t0              // set the counter ...
+  rdcycle s5
+  li   t0, 0x01000000
+  sub  s6, s5, t0              // ... it counts on from the new value
+  CHECK_RANGE s6, 0, 64, 10
   rdcycle s7
-  sub  s6, s5, s4
-  CHECK_RANGE s6, 1, 64, 10
-  sub  s6, s7, s5              // the counter was not changed
+  sub  s6, s7, s5
   CHECK_RANGE s6, 1, 64, 11
 
   // ---- 3. instret, straight-line code ----
@@ -149,10 +151,10 @@ _start:
   CHECK a2, 5, 21              // read, div, three addi
   CHECK a3, 81004, 22          // 1000000007 / 12345
 
-  // ---- 8. ecall / ebreak do nothing (no traps; rd = x0) ----
+  // ---- 8. reading a read-only CSR does not trap (rs1 = x0 or uimm = 0: no write) ----
   li   a0, 5
-  ecall
-  ebreak
+  csrrs  x0, cycle, x0
+  csrrci x0, instret, 0
   CHECK a0, 5, 23
 
   // cycle values differ between the ideal and the cached run

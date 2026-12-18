@@ -169,7 +169,7 @@ for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
 
 **Two simulators, one testbench.** `SIM=icarus` or `SIM=verilator` picks one for `ideal`,
 `cached` and `all`. Both run `sim/tb_soc.v` and give the same output and cycle counts on
-all six programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
+all seven programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
 Verilator (Icarus if Verilator 5 is not installed).
 
 | | Icarus | Verilator |
@@ -199,7 +199,8 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `test_mem` (4 KB traffic, L1/L2 conflicts) | PASS, 116848 cycles | PASS, 121698 cycles |
 | `test_bytes` (`lb lh lbu lhu sb sh`: every offset, forwarding, partial-line misses and evictions, 3 KB byte and half-word loops) | PASS, 104681 cycles | PASS, 108322 cycles |
 | `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37043 cycles | PASS, 38312 cycles |
-| `test_csr` (`mhartid`, unknown CSR = 0, `cycle` ranges, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide; writes ignored; `ecall`/`ebreak` do nothing) | PASS, 256 cycles | PASS, 516 cycles |
+| `test_csr` (`mhartid`, a CSR read right after it is written, `cycle` ranges and a write to `mcycle`, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide) | PASS, 265 cycles | PASS, 526 cycles |
+| `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1529 cycles | PASS, 2347 cycles |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):
 
@@ -208,10 +209,14 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `rv32ui` (base instructions) | 42 of 43 | 42 of 43 | 41 of 43 |
 | `rv32um` (multiply and divide) | 8 of 8 | 8 of 8 | 8 of 8 |
 | `rv32ua` (atomics) | 0 of 10 | 0 of 10 | 0 of 10 |
+| `rv32mi` (machine mode: traps and control registers) | 14 of 16 | 14 of 16 | 14 of 16 |
 
-- `ma_data` needs misaligned accesses in hardware, which the core leaves out on purpose.
+- `ma_data` needs misaligned accesses in hardware. The core traps on them instead, and Linux handles the trap.
 - `fence_i` needs a way to empty the L1 instruction cache.
 - The core has no atomic instructions yet.
+- `breakpoint` and `pmpaddr` test optional features the core leaves out: debug triggers and memory protection.
+- The tests use their own start-up code (`env/p`), which needs traps: it skips the control registers the core lacks
+  by catching the trap, and ends each test with `ecall`.
 
 `tb_divider` checks the divider alone: 6,000 random divides, with thousands of others dropped halfway.
 
@@ -523,8 +528,8 @@ failure report because every immediate is decoded wrongly)
 - Writeback stage, `load_extend.v`: memory returns the aligned word; the byte or
   half-word at `addr[1:0]` is picked and sign- or zero-extended after the M/W
   register, off the cache's read-data path. `funct3` is carried to writeback for it.
-- Misaligned accesses are not trapped: `lh`/`sh` use `addr[1]`, `lw`/`sw` ignore
-  `addr[1:0]`.
+- A misaligned `lh`, `lhu`, `lw`, `sh` or `sw` traps (see Traps below) and has no
+  effect.
 - Memory-mapped devices (accelerator, SYSCTRL) ignore the mask: use `lw`/`sw` there.
 
 **M extension** (`mul mulh mulhsu mulhu div divu rem remu`), `muldiv.v`
@@ -539,8 +544,10 @@ failure report because every immediate is decoded wrongly)
   gets bubbles, so older instructions drain. The result leaves on the ALU path and
   is forwarded normally. Divide by zero gives −1 (quotient) or the dividend
   (remainder), and −2³¹ / −1 gives −2³¹ remainder 0, as the RISC-V specification
-  defines; there are no traps. A `cancel` input drops a running divide without
-  affecting the next one; nothing drives it until the core has traps.
+  defines, without a trap. A trap, `mret` or CSR write in the memory stage drives
+  the `cancel` input, which drops a divide starting behind it. (Today the pipeline
+  also empties execute in that cycle, so `cancel` only becomes essential with
+  interrupts, which may stop a divide halfway.)
 - Measured on the cached SoC: a divide costs about 34 cycles, a multiply one extra
   cycle when the next instruction uses it. Synthesis sketch (sky130 ss corner, no
   wires): 52,000 µm² for the unit, multiply path 25.9 ns and divide step 20.4 ns
@@ -548,21 +555,47 @@ failure report because every immediate is decoded wrongly)
   multiply to 31 ns.
 - Test programs are assembled with `-march=rv32im`.
 
-**Counters and core ID** (read-only CSRs), `csr.v`
-- `cycle` (clock cycles since reset, every cycle counts) and `instret` (instructions
-  retired), 64-bit with their high words, plus the m-mode aliases `mcycle` /
-  `minstret`, and `mhartid` = the `HART_ID` parameter of `riscv_module` (0 here).
-  Read with `csrr`, `rdcycle`, `rdinstret`; other CSR addresses read 0.
+**Control registers**, `csr.v`
+- Machine mode: `mstatus` (MIE, MPIE; MPP always reads machine), `misa` (RV32IM),
+  `mie`, `mip` (reads 0 until interrupts exist), `mtvec` (direct mode only),
+  `mscratch`, `mepc`, `mcause`, `mtval`; `mvendorid`, `marchid`, `mimpid`,
+  `mconfigptr` read 0, `mhartid` = the `HART_ID` parameter of `riscv_module` (0 here).
+- Counters: `cycle` (clock cycles since reset) and `instret` (instructions
+  retired), 64-bit with their high words, read-only to user code; the machine
+  aliases `mcycle` / `minstret` can be written, and a write replaces that cycle's
+  increment.
+- Any other address, or a write to a read-only register, is an illegal instruction.
+  A CSR instruction writes only if it is `csrrw`/`csrrwi` or its rs1 / immediate
+  field is not zero, as the specification says.
 - The SYSTEM opcode reads in execute: the ALU computes 0 + CSR value (`alusrca = 1`,
   `alusrcb = 11`, the free input of the B-operand mux), so the value is forwarded
-  like any ALU result.
-- `instret` counts an instruction when it leaves writeback. A valid bit travels
-  with each instruction; bubbles from taken branches, load-use stalls and divides
-  carry 0 and are not counted. The difference of two reads counts the first
-  reading instruction and everything between.
-- Writes (`csrrw`, `csrrs`/`csrrc` with rs1 ≠ x0) are ignored and the instruction
-  still returns the value; `ecall` / `ebreak` (rd = x0) do nothing. There are no traps.
-- About 6,200 µm² (synthesis sketch, sky130), mostly the 128 counter flip-flops.
+  like any ALU result. The write happens when the instruction commits (below).
+- `instret` counts an instruction when it commits: it leaves the memory stage
+  without a trap. A valid bit travels with each instruction, so bubbles from taken
+  branches, load-use stalls and divides are not counted, and neither is an
+  instruction that traps. A read includes the instruction in the memory stage, so
+  the count is exact. The difference of two reads counts the first reading
+  instruction and everything between.
+- About 6,200 µm² before traps (synthesis sketch, sky130), mostly the 128 counter
+  flip-flops.
 
-Not supported by the core: traps (`ecall`, `ebreak`, illegal instructions), writable CSRs, `fence`.
+**Traps** (machine mode), `controller.v`, `datapath.v`, `csr.v`
+- Causes: misaligned jump or branch target (0), illegal instruction (2), `ebreak`
+  (3), misaligned load (4), misaligned store (6), `ecall` (11). `mtval` holds the
+  instruction bits for an illegal instruction, the address for a misaligned access,
+  the target for a misaligned jump, and 0 otherwise.
+- Every fault is known by the end of execute and travels with its instruction. The
+  trap is taken when that instruction reaches the memory stage, the commit point:
+  everything older has finished, everything younger is dropped, the PC goes to
+  `mtvec`. `mepc` gets the faulting PC; MIE moves to MPIE and is cleared.
+- A store, load or multiply/divide behind a trapping instruction never leaves
+  execute: its memory request is blocked in the trap cycle, and the cache sees
+  nothing.
+- `mret`, and every CSR write, also redirect at the commit point: the instructions
+  behind them are fetched again, so they see the new value.
+- The decoder reports every encoding outside RV32IM + Zicsr + `fence` / `fence.i`
+  as illegal. `wfi`, `fence` and `fence.i` act as no-ops for now (`fence.i` gets its
+  real meaning with the L1I flush, milestone 2).
+- Not yet: interrupts, atomics, user and supervisor modes, virtual memory
+  (docs/ROADMAP.md).
 
