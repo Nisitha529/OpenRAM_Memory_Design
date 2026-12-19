@@ -35,30 +35,75 @@
                     load result in the next cycle
   With freeze = 0 and the original combinational imem/dmem (pcf, aluresultm,
   memwritem ports) the core behaves exactly as before.
+
+  Parameters (the defaults give the RV32IM core of the chip):
+    HART_ID       core ID, read as the mhartid CSR
+    RESET_PC      address of the first instruction after reset
+    MTVEC_RESET   trap handler address until software writes mtvec
+    EN_M          multiply and divide; 0 removes the unit, and its instructions
+                  are then illegal
+    EN_A EN_S EN_U  atomics, supervisor mode, user mode: not built yet, must be 0
+    DATA_WIDTH    register and address width: must be 32. The trap logic, pipeline
+                  registers, register file, muxes and immediates follow it. A
+                  64-bit core also needs a 64-bit muldiv, load_extend and
+                  store_align, the word operations (addw ...) in the ALU path,
+                  and 64-bit caches.
+  EN_* set both misa (csr.v) and the list of legal instructions (controller.v).
 */
 
 module riscv_module #(
-  parameter HART_ID = 0         // core ID, read as the mhartid CSR
+  parameter DATA_WIDTH = 32,
+  parameter [DATA_WIDTH-1:0] HART_ID     = {DATA_WIDTH{1'b0}},
+  parameter [DATA_WIDTH-1:0] RESET_PC    = {DATA_WIDTH{1'b0}},
+  parameter [DATA_WIDTH-1:0] MTVEC_RESET = {DATA_WIDTH{1'b0}},
+  parameter EN_M = 1,
+  parameter EN_A = 0,
+  parameter EN_S = 0,
+  parameter EN_U = 0
 ) (
   input  clk,
   input  reset,
-  output [31:0] pcf,
+  output [DATA_WIDTH-1:0] pcf,
   input  [31:0] instrf,
   output        memwritem,
-  output [31:0] aluresultm,
-  output [31:0] writedatam,
-  output [3:0]  wmaskm,
-  input  [31:0] readdatam,
+  output [DATA_WIDTH-1:0] aluresultm,
+  output [DATA_WIDTH-1:0] writedatam,
+  output [DATA_WIDTH/8-1:0] wmaskm,
+  input  [DATA_WIDTH-1:0] readdatam,
   // CACHE ports
   input         freeze,
-  output [31:0] imem_addr,
+  output [DATA_WIDTH-1:0] imem_addr,
   output        memreadm,
   output        dreq_we,
   output        dreq_re,
-  output [31:0] dreq_addr,
-  output [31:0] dreq_wdata,
-  output [3:0]  dreq_wmask
+  output [DATA_WIDTH-1:0] dreq_addr,
+  output [DATA_WIDTH-1:0] dreq_wdata,
+  output [DATA_WIDTH/8-1:0] dreq_wmask
 );
+
+  // Parameter values the core cannot honour stop the build. Verilog-2005 has no
+  // $error for this, so each check asks for a module that does not exist: every
+  // tool then stops and prints its name.
+  generate
+  if (DATA_WIDTH != 32) begin : g_check_width
+    ERROR_riscv_module_DATA_WIDTH_must_be_32 stop ();
+  end
+  if (EN_A != 0) begin : g_check_a
+    ERROR_riscv_module_EN_A_atomics_are_not_built_yet stop ();
+  end
+  if (EN_S != 0) begin : g_check_s
+    ERROR_riscv_module_EN_S_supervisor_mode_is_not_built_yet stop ();
+  end
+  if (EN_U != 0) begin : g_check_u
+    ERROR_riscv_module_EN_U_user_mode_is_not_built_yet stop ();
+  end
+  if (RESET_PC[1:0] != 2'b00) begin : g_check_reset_pc
+    ERROR_riscv_module_RESET_PC_must_be_a_multiple_of_4 stop ();
+  end
+  if (MTVEC_RESET[1:0] != 2'b00) begin : g_check_mtvec
+    ERROR_riscv_module_MTVEC_RESET_must_be_a_multiple_of_4 stop ();
+  end
+  endgenerate
 
   wire        alusrcae;
   wire        regwritem;
@@ -80,8 +125,8 @@ module riscv_module #(
   wire [4:0]  rde, rdm, rdw;
   wire [1:0]  forwardae, forwardbe;
   wire        memwritee, memreade;
-  wire [31:0] aluresulte, storedatae;
-  wire [3:0]  wmaske;
+  wire [DATA_WIDTH-1:0] aluresulte, storedatae;
+  wire [DATA_WIDTH/8-1:0] wmaske;
   wire [2:0]  funct3e, funct3w;
   wire        mule, dive, mdstall;   // M extension
   wire        validd, misal_e, tgtmis_e, csr_exists_e, csr_ro_e;   // traps
@@ -98,7 +143,12 @@ module riscv_module #(
   assign dreq_wdata = freeze ? writedatam : storedatae;
   assign dreq_wmask = freeze ? wmaskm     : wmaske;
 
-  controller controller_01 (
+  controller #(
+    .DATA_WIDTH    (DATA_WIDTH),
+    .EN_M          (EN_M),
+    .EN_A          (EN_A),
+    .EN_S          (EN_S)
+  ) controller_01 (
     .clk           (clk),
     .reset         (reset),
     .instr         (instrd),
@@ -164,7 +214,16 @@ module riscv_module #(
     .flushe      (flushe)
   );
 
-  datapath #(.HART_ID(HART_ID)) datapath_01 (
+  datapath #(
+    .DATA_WIDTH    (DATA_WIDTH),
+    .HART_ID       (HART_ID),
+    .RESET_PC      (RESET_PC),
+    .MTVEC_RESET   (MTVEC_RESET),
+    .EN_M          (EN_M),
+    .EN_A          (EN_A),
+    .EN_S          (EN_S),
+    .EN_U          (EN_U)
+  ) datapath_01 (
     .clk           (clk),
     .reset         (reset),
     .resultsrcw    (resultsrcw),

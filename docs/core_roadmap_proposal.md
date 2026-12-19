@@ -1,6 +1,6 @@
 # RISC-V Core Roadmap
 
-**Updated:** 2026-12-18
+**Updated:** 2026-12-19
 **Part of:** [ROADMAP.md](ROADMAP.md), which shows how the core fits with the other domains
 **Requirement IDs** (such as TRAP-1) come from `riscv_core_requirements.md`, kept in `MOODLE/Linux_kernel_development/`
 
@@ -70,6 +70,10 @@ the two failures are `breakpoint` and `pmpaddr`, as planned.
   make the cancel essential (step 3). The divider's own test already covers it.
 - Choices made while building: `mtvec` has direct mode only; `mstatus.MPP` always reads machine mode until user mode
   exists (step 4); `ebreak` leaves `mtval` at 0; `wfi`, `fence` and `fence.i` act as no-ops for now.
+- **Parameters (2026-12-19):** the trap logic follows `DATA_WIDTH`, and the core has `RESET_PC`, `MTVEC_RESET` and one
+  flag per extension. When atomics, supervisor mode or user mode are built, set the flag's default to 1 and remove its
+  check in `riscv_module.v`: `misa` and the list of legal instructions are already prepared. The full core still builds
+  only at 32 bits. The default core is proven identical to the one before this change.
 - **Still open from milestone 1:** the trace port and the comparison with Spike (simulation roadmap, step 3).
 
 ### Step 3: atomics, interrupts and `fence.i` (milestone 2)

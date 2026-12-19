@@ -13,13 +13,21 @@
 //   +stall=<percent>   IDEAL only: freeze the pipeline in that share of the cycles, at
 //                      random (the same cycles in every run), to imitate slow memory
 //
+// Parameters HART_ID, RESET_PC, MTVEC_RESET and EN_M go to the core (riscv_module.v);
+// sim/run.sh sets them with PARAMS="NAME=value ...".
+//
 // Programs may store up to 8 performance counters at 0x3ff10.. (printed as Perf[n]).
 //
 // The program stores its result to "tohost" (1 = pass). In cached mode the
 // testbench then flushes L1D and L2 and checks that DRAM holds exactly what
 // the program stored.
 `timescale 1ns/1ps
-module tb_soc;
+module tb_soc #(
+  parameter [31:0] HART_ID     = 32'd0,
+  parameter [31:0] RESET_PC    = 32'd0,
+  parameter [31:0] MTVEC_RESET = 32'd0,
+  parameter EN_M = 1
+);
 
   localparam MEM_WORDS = 1 << 16;          // 256 KB
   localparam TOHOST    = 32'h0003ff00;
@@ -72,7 +80,11 @@ module tb_soc;
   end
   assign freeze = stall_now;
 
-  riscv_module core (
+  riscv_module
+`ifndef GL                                 // a gate-level netlist has no parameters
+  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M))
+`endif
+  core (
     .clk(clk), .reset(rst),
     .pcf(pcf), .instrf(instrf),
     .memwritem(memwritem), .aluresultm(aluresultm),
@@ -93,7 +105,7 @@ module tb_soc;
   wire [12:0]  mem_addr;
   wire [255:0] mem_din, mem_dout;
 
-  riscv_soc soc (
+  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M)) soc (
     .clk(clk), .rst(rst),
     .l1d_flush(l1d_flush), .l2_flush(l2_flush),
     .l1d_busy(l1d_busy), .l2_busy(l2_busy),

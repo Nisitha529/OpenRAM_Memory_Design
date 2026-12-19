@@ -34,7 +34,18 @@
 // The accelerator's DMA reads and writes at the L2, below the L1D. Software
 // keeps them coherent: flush L1D before a DMA job (A and B may still be dirty
 // in L1D), invalidate L1D after it (L1D may hold stale copies of C).
-module riscv_soc (
+//
+// The parameters go to the core unchanged (see riscv_module.v). RESET_PC and
+// MTVEC_RESET must lie inside the memory above.
+module riscv_soc #(
+  parameter [31:0] HART_ID     = 32'd0,
+  parameter [31:0] RESET_PC    = 32'd0,
+  parameter [31:0] MTVEC_RESET = 32'd0,
+  parameter EN_M = 1,
+  parameter EN_A = 0,
+  parameter EN_S = 0,
+  parameter EN_U = 0
+) (
   input          clk,
   input          rst,
 
@@ -72,7 +83,19 @@ module riscv_soc (
   wire        dreq_we, dreq_re, memwritem, memreadm;
   wire        freeze;
 
-  riscv_module core (
+  riscv_module
+`ifndef GL                                 // a gate-level netlist has no parameters
+  #(
+    .HART_ID     (HART_ID),
+    .RESET_PC    (RESET_PC),
+    .MTVEC_RESET (MTVEC_RESET),
+    .EN_M        (EN_M),
+    .EN_A        (EN_A),
+    .EN_S        (EN_S),
+    .EN_U        (EN_U)
+  )
+`endif
+  core (
     .clk         (clk),
     .reset       (rst_sync),
     .pcf         (pcf),

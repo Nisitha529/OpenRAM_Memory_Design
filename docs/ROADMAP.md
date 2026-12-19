@@ -1,6 +1,6 @@
 # Project Roadmap
 
-**Updated:** 2026-12-18
+**Updated:** 2026-12-19
 
 This page shows where the project is going and the path for each part of it. The linked documents hold the details.
 
@@ -74,7 +74,7 @@ It has no atomics, interrupts or virtual memory.
 | 3 | Atomics, interrupts, `fence.i` | ISA-4, ISA-5, TRAP-6 | 2 | **Next** |
 | 4 | Access faults and user mode | TRAP-7, PRIV-1 | 3, 4 | To do |
 | 5 | Supervisor mode and Sv32 virtual memory | ISA-7, PRIV-2 to 4, VM-1 to 9 | 5 | To do |
-| 6 | `misa` and `time` as OpenSBI expects them | PRIV-5, PRIV-6 | 6 | To do |
+| 6 | `misa` and `time` as OpenSBI expects them | PRIV-5, PRIV-6 | 6 | To do. `misa` already follows the `EN_*` parameters, so it will be right once A, S and U are built. |
 | 7 | Out-of-order | OOO-1 to 6 | 10 | To do |
 
 ### 3.2 Memory and caches
@@ -105,7 +105,7 @@ The experiments ran on 2026-12-16 in a scratch copy. None of this is in the repo
 | 1 | Trace port: report every finished instruction | SOC-6 | 1 (**next**: the last part of milestone 1) |
 | 2 | Timer compatible with SiFive's CLINT | SOC-1 | 2 |
 | 3 | QEMU's address map, a 16550 console, and an interrupt controller compatible with SiFive's PLIC | SOC-2, SOC-3 | 3 |
-| 4 | Configurable reset address, boot code, device tree | SOC-4, SOC-5 | 4 |
+| 4 | Configurable reset address (**done**: the `RESET_PC` parameter, 2026-12-19), boot code, device tree | SOC-4, SOC-5 | 4 |
 | 5 | Connect the accelerator's interrupt | ACC-1 | 9 |
 
 In simulation the boot code can simply be loaded into RAM. A real boot ROM is only needed on a board.

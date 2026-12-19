@@ -2,6 +2,8 @@
 # Simulation runner.
 #   sim/run.sh l1d              unit test: random traffic into L1D + DRAM
 #   sim/run.sh divider          unit test: random divides, some dropped halfway
+#   sim/run.sh params           the core's parameters: unit test at 32 and 64 bits, a program on a
+#                               core with other values, and the values that must stop the build
 #   sim/run.sh systolic [N]     unit test: N x N systolic array (default 16)
 #   sim/run.sh accel [N]        unit test: matmul accelerator with an N x N array (default 8)
 #   sim/run.sh ideal  <prog>    core with perfect memories
@@ -18,6 +20,8 @@
 #   SIM=icarus|verilator picks the simulator for ideal, cached and all. Default: Icarus
 #     for the short programs, Verilator for test_matmul (see pick_sim below)
 #   STALL=<percent> random pipeline stalls for ideal (default 0)
+#   PARAMS="NAME=value ..." core parameters for ideal and cached, in decimal: HART_ID, RESET_PC,
+#     MTVEC_RESET, EN_M (see rtl/core/riscv_module.v). The programs expect the defaults.
 #   MAX_CYCLES=<n> simulation timeout (default 500000)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
 # <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap).
@@ -79,6 +83,10 @@ run_l1d() {
 
 # Build tb_soc for a mode (ideal or cached); TB is then the command to run it from $BUILD
 build_tb() {  # mode sim
+  over=""
+  for p in ${PARAMS:-}; do
+    if [ $2 = verilator ]; then over="$over -G$p"; else over="$over -Ptb_soc.$p"; fi
+  done
   if [ $1 = ideal ]; then
     defs=-DIDEAL
     srcs="tb_soc.v $CORE"
@@ -88,13 +96,13 @@ build_tb() {  # mode sim
   fi
   if [ $2 = verilator ]; then
     # Lint warnings are off here: this is for speed, OpenLane lints the RTL
-    verilator --binary --timing -O3 -j 0 $defs --top-module tb_soc --x-assign fast --x-initial fast \
+    verilator --binary --timing -O3 -j 0 $defs $over --top-module tb_soc --x-assign fast --x-initial fast \
       -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -CFLAGS "-O3 -march=native" \
       -Mdir $BUILD/verilator_$1 -o tb $srcs > $BUILD/verilator_$1.log 2>&1 \
       || { tail -20 $BUILD/verilator_$1.log; exit 1; }
     TB=./verilator_$1/tb
   else
-    iverilog -g2005 $defs -o $BUILD/tb_$1.vvp $srcs
+    iverilog -g2005 $defs $over -o $BUILD/tb_$1.vvp $srcs
     TB="vvp -n tb_$1.vvp"
   fi
 }
@@ -196,6 +204,41 @@ run_divider() {
   grep -q '^PASS' $BUILD/divider.log
 }
 
+run_params() {
+  bad_params=""
+  # 1. csr.v and the list of legal instructions, at both register widths
+  for w in 32 64; do
+    iverilog -g2005 -s tb_params -Ptb_params.W=$w -o $BUILD/tb_params_$w.vvp tb_params.v $CORE
+    (cd $BUILD && vvp -n tb_params_$w.vvp) | tee $BUILD/params_$w.log
+    grep -q '^PASS' $BUILD/params_$w.log || bad_params="$bad_params unit$w"
+  done
+  # 2. a program that expects other values than the defaults (RESET_PC 0x100, MTVEC_RESET 0x200)
+  for mode in ideal cached; do
+    PARAMS="RESET_PC=256 MTVEC_RESET=512 HART_ID=3 EN_M=0" run_prog $mode test_params \
+      || bad_params="$bad_params test_params($mode)"
+  done
+  # 3. values the core cannot honour must stop the build with their own message
+  while read value message; do
+    if iverilog -g2005 -s riscv_module -Priscv_module.$value -o /dev/null $CORE > $BUILD/params_stop.log 2>&1; then
+      echo "FAIL    : $value builds, but it must not"; bad_params="$bad_params $value"
+    elif grep -q "ERROR_riscv_module_$message" $BUILD/params_stop.log; then
+      echo "PASS    : $value stops the build ($message)"
+    else
+      echo "FAIL    : $value stops the build for another reason:"; head -3 $BUILD/params_stop.log
+      bad_params="$bad_params $value"
+    fi
+  done <<EOF
+DATA_WIDTH=64 DATA_WIDTH_must_be_32
+EN_A=1 EN_A_atomics_are_not_built_yet
+EN_S=1 EN_S_supervisor_mode_is_not_built_yet
+EN_U=1 EN_U_user_mode_is_not_built_yet
+RESET_PC=258 RESET_PC_must_be_a_multiple_of_4
+MTVEC_RESET=513 MTVEC_RESET_must_be_a_multiple_of_4
+EOF
+  if [ -n "$bad_params" ]; then echo "PARAMS  : FAILED:$bad_params"; return 1; fi
+  echo "PARAMS  : PASS"
+}
+
 run_systolic() {  # N
   iverilog -g2005 -DN=$1 -o $BUILD/tb_systolic_$1.vvp tb_systolic.v $ROOT/rtl/accel/*.v
   (cd $BUILD && vvp -n tb_systolic_$1.vvp) | grep -v "VCD info"
@@ -224,6 +267,7 @@ case "$1" in
   gl-all)    for p in test_core test_mem; do run_gl ideal $p; run_gl cached $p; done ;;
   l1d)    run_l1d ;;
   divider) run_divider ;;
+  params)  run_params ;;
   official) shift; run_official "$@" ;;
   ideal)  run_prog ideal  "${2:-test_core}" ;;
   cached) run_prog cached "${2:-test_core}" ;;
@@ -231,6 +275,7 @@ case "$1" in
     bad=""
     run_l1d     || bad="$bad l1d"
     run_divider || bad="$bad divider"
+    run_params  || bad="$bad params"
     for p in test_core test_mem test_bytes test_muldiv test_csr test_trap; do
       run_prog ideal  $p || bad="$bad $p(ideal)"
       run_prog cached $p || bad="$bad $p(cached)"

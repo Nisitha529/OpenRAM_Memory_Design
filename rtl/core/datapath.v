@@ -1,5 +1,12 @@
 module datapath #(
-  parameter HART_ID = 0        // mhartid (csr.v)
+  parameter DATA_WIDTH = 32,
+  parameter [DATA_WIDTH-1:0] HART_ID     = {DATA_WIDTH{1'b0}},  // mhartid (csr.v)
+  parameter [DATA_WIDTH-1:0] RESET_PC    = {DATA_WIDTH{1'b0}},  // first instruction
+  parameter [DATA_WIDTH-1:0] MTVEC_RESET = {DATA_WIDTH{1'b0}},  // trap handler until software sets one
+  parameter EN_M = 1,          // multiply and divide
+  parameter EN_A = 0,          // atomics
+  parameter EN_S = 0,          // supervisor mode
+  parameter EN_U = 0           // user mode
 ) (
   input             clk,
   input             reset,
@@ -36,13 +43,13 @@ module datapath #(
   output            eqe,          // TIMING: rs1 == rs2 (forwarded operands)
   output            lte,          // TIMING: rs1 <  rs2, signed
   output            ltue,         // TIMING: rs1 <  rs2, unsigned
-  output     [31:0] pcf,
+  output     [DATA_WIDTH-1:0] pcf,
   input      [31:0] instrf,
   output     [31:0] instrd,
-  output     [31:0] aluresultm,
-  output     [31:0] writedatam,   // store data in its byte lanes
-  output     [3:0]  wmaskm,       // store byte mask (memory stage)
-  input      [31:0] readdatam,
+  output     [DATA_WIDTH-1:0] aluresultm,
+  output     [DATA_WIDTH-1:0] writedatam,   // store data in its byte lanes
+  output     [DATA_WIDTH/8-1:0] wmaskm,       // store byte mask (memory stage)
+  input      [DATA_WIDTH-1:0] readdatam,
   input      [1:0]  forwardae,
   input      [1:0]  forwardbe,
   output     [4:0]  rs1d,
@@ -57,39 +64,42 @@ module datapath #(
   input             flushd,
   input             flushe,
   input             freeze,       // CACHE: hold all pipeline registers
-  output     [31:0] imem_addr,    // CACHE: fetch address for the next cycle
-  output     [31:0] aluresulte,   // CACHE: data address for the next cycle
-  output     [31:0] storedatae,   // CACHE: store data for the next cycle (byte lanes)
-  output     [3:0]  wmaske        // CACHE: store byte mask for the next cycle
+  output     [DATA_WIDTH-1:0] imem_addr,    // CACHE: fetch address for the next cycle
+  output     [DATA_WIDTH-1:0] aluresulte,   // CACHE: data address for the next cycle
+  output     [DATA_WIDTH-1:0] storedatae,   // CACHE: store data for the next cycle (byte lanes)
+  output     [DATA_WIDTH/8-1:0] wmaske        // CACHE: store byte mask for the next cycle
 );
 
-  wire [31:0] pcd, pce, aluresultw, readdataw, loaddataw;
-  wire [31:0] writedatae;         // rs2 after forwarding
-  wire [31:0] pcnextf, pcplus4f, pcplus4d, pcplus4e, pcplus4m, pcplus4w;
-  wire [31:0] pctargete, branjumptargete;
-  wire [31:0] immextd, immexte;
-  wire [31:0] srcaefor, srcae, srcbe;
-  wire [31:0] rd1d, rd2d, rd1e, rd2e;
-  wire [31:0] resultw;
-  wire [31:0] divresulte, exresulte, mulresultw;
-  wire [31:0] csrdatae;
-  wire [31:0] instre, xdatae, xdatam, pcnormal, redirectpc, mtvec, mepc;
-  wire [31:0] csrsrce, csrwdatae, tvale;
+  wire [DATA_WIDTH-1:0] pcd, pce, aluresultw, readdataw, loaddataw;
+  wire [DATA_WIDTH-1:0] writedatae;         // rs2 after forwarding
+  wire [DATA_WIDTH-1:0] pcnextf, pcplus4f, pcplus4d, pcplus4e, pcplus4m, pcplus4w;
+  wire [DATA_WIDTH-1:0] pctargete, branjumptargete;
+  wire [DATA_WIDTH-1:0] immextd, immexte;
+  wire [DATA_WIDTH-1:0] srcaefor, srcae, srcbe;
+  wire [DATA_WIDTH-1:0] rd1d, rd2d, rd1e, rd2e;
+  wire [DATA_WIDTH-1:0] resultw;
+  wire [DATA_WIDTH-1:0] divresulte, exresulte, mulresultw;
+  wire [DATA_WIDTH-1:0] csrdatae;
+  wire [31:0] instre;             // an instruction has 32 bits at every width
+  wire [DATA_WIDTH-1:0] xdatae, xdatam, pcnormal, redirectpc, mtvec, mepc;
+  wire [DATA_WIDTH-1:0] csrsrce, csrwdatae, tvale;
   wire [11:0] csraddrm;
   wire [4:0]  rdd;
+
+  localparam [DATA_WIDTH-1:0] PC_STEP = 4;   // bytes per instruction
 
   // fetch stage
   // FIX: jalr clears bit 0 of rs1 + imm, as the RISC-V specification requires.
   // The fetch address ignores that bit, so an odd PC went unnoticed until auipc,
   // a link address or a branch target was computed from it.
-  mux2 u_jal_r(
+  mux2 #(.DATA_WIDTH(DATA_WIDTH)) u_jal_r(
     .d0       (pctargete),
-    .d1       ({aluresulte[31:1], 1'b0}),
+    .d1       ({aluresulte[DATA_WIDTH-1:1], 1'b0}),
     .s        (pcjalsrce),
     .y        (branjumptargete)
   );
 
-  mux2 u_pcmux(
+  mux2 #(.DATA_WIDTH(DATA_WIDTH)) u_pcmux(
     .d0       (pcplus4f),
     .d1       (branjumptargete),
     .s        (pcsrce),
@@ -102,7 +112,7 @@ module datapath #(
   assign redirectpc = trap_m ? mtvec : (mret_m ? mepc : pcplus4m);
   assign pcnextf    = redirect ? redirectpc : pcnormal;
 
-  flopenr u_if(
+  flopenr #(.DATA_WIDTH(DATA_WIDTH), .RESET_VALUE(RESET_PC)) u_if(
     .clk      (clk),
     .reset    (reset),
     .en       (redirect | (~stallf & ~freeze & ~mdstall)),
@@ -115,14 +125,14 @@ module datapath #(
   // running divide) and no redirect overrides the hold.
   assign imem_addr = (freeze | (~redirect & (stallf | mdstall))) ? pcf : pcnextf;
 
-  adder u_pcadd4(
+  adder #(.DATA_WIDTH(DATA_WIDTH)) u_pcadd4(
     .a        (pcf),
-    .b        (32'd4),
+    .b        (PC_STEP),
     .y        (pcplus4f)
   );
 
   // if-id
-  if_id u_if_id(
+  if_id #(.DATA_WIDTH(DATA_WIDTH)) u_if_id(
     .clk       (clk),
     .reset     (reset),
     .clear     (flushd | redirect),
@@ -140,7 +150,7 @@ module datapath #(
   assign rs2d = instrd[24:20];
   assign rdd  = instrd[11:7];
 
-  regfile u_rf(
+  regfile #(.DATA_WIDTH(DATA_WIDTH)) u_rf(
     .clk   (clk),
     .we3   (regwritew),
     .a1    (rs1d),
@@ -151,7 +161,7 @@ module datapath #(
     .rd2   (rd2d)
   );
 
-  extend u_ext(
+  extend #(.DATA_WIDTH(DATA_WIDTH)) u_ext(
     // FIX: extend indexes the full instruction (instr[31], instr[31:20], ...),
     // so it must get all 32 bits. Passing instrd[31:7] shifted every immediate.
     .instr   (instrd),
@@ -160,7 +170,7 @@ module datapath #(
   );
 
   // id-ex
-  id_iex u_id_iex(
+  id_iex #(.DATA_WIDTH(DATA_WIDTH)) u_id_iex(
     .clk        (clk),
     .reset      (reset),
     .clear      (flushe | redirect),
@@ -185,7 +195,7 @@ module datapath #(
     .pcplus4e   (pcplus4e)
   );
 
-  mux3 u_forwardae(
+  mux3 #(.DATA_WIDTH(DATA_WIDTH)) u_forwardae(
     .d0  (rd1e),
     .d1  (resultw),
     .d2  (aluresultm),
@@ -193,14 +203,14 @@ module datapath #(
     .y   (srcaefor)
   );
 
-  mux2 u_srcamux(
+  mux2 #(.DATA_WIDTH(DATA_WIDTH)) u_srcamux(
     .d0  (srcaefor),
-    .d1  (32'b0),
+    .d1  ({DATA_WIDTH{1'b0}}),
     .s   (alusrcae),
     .y   (srcae)
   );
 
-  mux3 u_forwardbe(
+  mux3 #(.DATA_WIDTH(DATA_WIDTH)) u_forwardbe(
     .d0  (rd2e),
     .d1  (resultw),
     .d2  (aluresultm),
@@ -210,7 +220,15 @@ module datapath #(
 
   // CSRs: read in execute (addressed by the I-type immediate), written at the
   // commit point together with the trap state (csr.v).
-  csr #(.HART_ID(HART_ID)) u_csr(
+  csr #(
+    .DATA_WIDTH  (DATA_WIDTH),
+    .HART_ID     (HART_ID),
+    .MTVEC_RESET (MTVEC_RESET),
+    .EN_M        (EN_M),
+    .EN_A        (EN_A),
+    .EN_S        (EN_S),
+    .EN_U        (EN_U)
+  ) u_csr(
     .clk      (clk),
     .reset    (reset),
     .raddr    (immexte[11:0]),
@@ -224,7 +242,7 @@ module datapath #(
     .wdata    (xdatam),
     .trap     (trap_now),
     .cause    (causem),
-    .epc      (pcplus4m - 32'd4),
+    .epc      (pcplus4m - PC_STEP),
     .tval     (xdatam),
     .mret     (mret_now),
     .mtvec    (mtvec),
@@ -233,12 +251,12 @@ module datapath #(
 
   // Value a CSR instruction writes: rs1 or the 5-bit immediate (funct3[2]),
   // written as is (csrrw), set into the old value (csrrs) or cleared from it (csrrc).
-  assign csrsrce   = funct3e[2] ? {27'd0, rs1e} : srcaefor;
+  assign csrsrce   = funct3e[2] ? {{(DATA_WIDTH-5){1'b0}}, rs1e} : srcaefor;
   assign csrwdatae = (funct3e[1:0] == 2'b01) ? csrsrce :
                      (funct3e[1:0] == 2'b10) ? (csrdatae | csrsrce) : (csrdatae & ~csrsrce);
 
   // alusrcb: 00 rs2, 01 immediate, 10 PC target (auipc), 11 CSR value
-  mux4 u_srcbmux(
+  mux4 #(.DATA_WIDTH(DATA_WIDTH)) u_srcbmux(
     .d0  (writedatae),
     .d1  (immexte),
     .d2  (pctargete),
@@ -247,13 +265,13 @@ module datapath #(
     .y   (srcbe)
   );
 
-  adder u_pcaddbranch(
+  adder #(.DATA_WIDTH(DATA_WIDTH)) u_pcaddbranch(
     .a  (pce),
     .b  (immexte),
     .y  (pctargete)
   );
 
-  alu u_alu(
+  alu #(.DATA_WIDTH(DATA_WIDTH)) u_alu(
     .srca       (srcae),
     .srcb       (srcbe),
     .alucontrol (alucontrole),
@@ -283,30 +301,41 @@ module datapath #(
   // is not 4-byte aligned. mtval: the instruction bits (illegal instruction), the
   // address or the target; the controller selects.
   assign misal_e  = (funct3e[1:0] == 2'b01 && aluresulte[0]) ||
-                    (funct3e[1:0] == 2'b10 && aluresulte[1:0] != 2'b00);
+                    (funct3e[1:0] == 2'b10 && aluresulte[1:0] != 2'b00) ||
+                    (DATA_WIDTH == 64 && funct3e[1:0] == 2'b11 && aluresulte[2:0] != 3'b000);
   assign tgtmis_e = branjumptargete[1];
-  assign tvale    = (tvalsel_e == 2'b01) ? instre :
+  assign tvale    = (tvalsel_e == 2'b01) ? {{(DATA_WIDTH-32){1'b0}}, instre} :
                     (tvalsel_e == 2'b10) ? aluresulte :
-                    (tvalsel_e == 2'b11) ? branjumptargete : 32'd0;
+                    (tvalsel_e == 2'b11) ? branjumptargete : {DATA_WIDTH{1'b0}};
   // One register carries mtval for a trapping instruction, or else the CSR value
   assign xdatae   = exc_e ? tvale : csrwdatae;
 
   // M extension: multiply (execute -> memory -> writeback) and divide (held in
   // execute until done), see muldiv.v. Both take the forwarded rs1 / rs2.
-  muldiv u_muldiv(
-    .clk         (clk),
-    .reset       (reset),
-    .freeze      (freeze),
-    .mule        (mule),
-    .dive        (dive),
-    .cancel      (redirect),    // a trap, mret or CSR write drops execute (rule 6)
-    .funct3e     (funct3e),
-    .srcae       (srcaefor),
-    .srcbe       (writedatae),
-    .mdstall     (mdstall),
-    .divresulte  (divresulte),
-    .mulresultw  (mulresultw)
-  );
+  generate
+  if (EN_M != 0) begin : g_muldiv
+    muldiv u_muldiv(
+      .clk         (clk),
+      .reset       (reset),
+      .freeze      (freeze),
+      .mule        (mule),
+      .dive        (dive),
+      .cancel      (redirect),    // a trap, mret or CSR write drops execute (rule 6)
+      .funct3e     (funct3e),
+      .srcae       (srcaefor),
+      .srcbe       (writedatae),
+      .mdstall     (mdstall),
+      .divresulte  (divresulte),
+      .mulresultw  (mulresultw)
+    );
+  end else begin : g_no_muldiv
+    // the decoder reports these instructions as illegal, so mule and dive stay 0
+    wire unused_bits = &{1'b0, mule};
+    assign mdstall    = 1'b0;
+    assign divresulte = {DATA_WIDTH{1'b0}};
+    assign mulresultw = {DATA_WIDTH{1'b0}};
+  end
+  endgenerate
 
   // A finished divide leaves execute with its result in place of the ALU's.
   // Only the E/M register sees this mux: the data address (aluresulte) and
@@ -314,7 +343,7 @@ module datapath #(
   assign exresulte = dive ? divresulte : aluresulte;
 
   // ex-mem
-  iex_imem u_iex_imem(
+  iex_imem #(.DATA_WIDTH(DATA_WIDTH)) u_iex_imem(
     .clk         (clk),
     .reset       (reset),
     .enable      (~freeze),
@@ -335,7 +364,7 @@ module datapath #(
   );
 
   // mem-wb
-  imem_iw u_imem_iw(
+  imem_iw #(.DATA_WIDTH(DATA_WIDTH)) u_imem_iw(
     .clk         (clk),
     .reset       (reset),
     .enable      (~freeze),
@@ -360,7 +389,7 @@ module datapath #(
   );
 
   // resultsrc: 00 ALU (and divide), 01 load, 10 PC + 4 (jal / jalr), 11 multiply
-  mux4 u_resultmux(
+  mux4 #(.DATA_WIDTH(DATA_WIDTH)) u_resultmux(
     .d0  (aluresultw),
     .d1  (loaddataw),
     .d2  (pcplus4w),

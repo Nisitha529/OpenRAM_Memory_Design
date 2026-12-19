@@ -3,8 +3,8 @@
 // Memory returns the whole aligned word. Pick the byte or half-word at
 // addr[1:0] and sign- or zero-extend it.
 //   funct3: 000 lb, 001 lh, 010 lw, 100 lbu, 101 lhu
-// Misaligned accesses are not trapped: lh reads the half-word selected by
-// addr[1], lw ignores addr[1:0].
+// Misaligned loads trap before they get here (datapath.v, misal_e).
+// 32-bit only: ld and lwu would be needed at DATA_WIDTH = 64.
 module load_extend(
   input      [2:0]  funct3,
   input      [1:0]  addr,       // byte offset in the word

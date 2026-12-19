@@ -164,12 +164,13 @@ for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
 <repo>/sim/run.sh all
 #    or one run:  sim/run.sh cached test_mem   /   sim/run.sh ideal test_core
 #    only the official tests (seconds):  sim/run.sh official
+#    only the core's parameters (seconds):  sim/run.sh params
 #    everything in Verilator:  SIM=verilator sim/run.sh all
 ```
 
 **Two simulators, one testbench.** `SIM=icarus` or `SIM=verilator` picks one for `ideal`,
 `cached` and `all`. Both run `sim/tb_soc.v` and give the same output and cycle counts on
-all seven programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
+all eight programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
 Verilator (Icarus if Verilator 5 is not installed).
 
 | | Icarus | Verilator |
@@ -201,6 +202,7 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37043 cycles | PASS, 38312 cycles |
 | `test_csr` (`mhartid`, a CSR read right after it is written, `cycle` ranges and a write to `mcycle`, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide) | PASS, 265 cycles | PASS, 526 cycles |
 | `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1529 cycles | PASS, 2347 cycles |
+| `test_params` (a core with `RESET_PC` 0x100, `MTVEC_RESET` 0x200, `HART_ID` 3 and no M extension: start address, first trap without writing `mtvec`, `misa`, all 8 M instructions illegal) | PASS, 314 cycles | PASS, 556 cycles |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):
 
@@ -219,6 +221,10 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
   by catching the trap, and ends each test with `ecall`.
 
 `tb_divider` checks the divider alone: 6,000 random divides, with thousands of others dropped halfway.
+
+`tb_params` checks `csr.v` and the list of legal instructions at 32 and at 64 bits: all 4,096 CSR addresses, the
+writable bits, traps, counters, and every combination of the extension flags. `sim/run.sh params` runs it with
+`test_params`, and checks that unsupported parameter values stop the build.
 
 For every cached run the testbench also checks that
 - the final register file is identical to the ideal run, and
@@ -555,11 +561,34 @@ failure report because every immediate is decoded wrongly)
   multiply to 31 ns.
 - Test programs are assembled with `-march=rv32im`.
 
+**Parameters** of `riscv_module` (the defaults give the core of the chip)
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `RESET_PC` | 0 | Address of the first instruction |
+| `MTVEC_RESET` | 0 | Trap handler address until software writes `mtvec` |
+| `HART_ID` | 0 | Value of `mhartid` |
+| `EN_M` | 1 | Multiply and divide. With 0 the unit is left out and its instructions are illegal |
+| `EN_A`, `EN_S`, `EN_U` | 0 | Atomics, supervisor mode, user mode: not built yet, so 1 stops the build |
+| `DATA_WIDTH` | 32 | Register and address width. Only 32 builds |
+
+- `riscv_soc` passes them on, except `DATA_WIDTH`: its caches are 32 bits wide.
+- The `EN_*` flags set both `misa` and the list of legal instructions, so the two
+  cannot disagree.
+- A value the core cannot honour stops the build with a message such as
+  `ERROR_riscv_module_DATA_WIDTH_must_be_32`. Verilog-2005 has no error statement for
+  this, so the check asks for a module of that name, which works in every tool.
+- The trap logic, control registers, pipeline registers, register file, muxes and
+  immediates follow `DATA_WIDTH`. A 64-bit core would still need `muldiv`,
+  `load_extend` and `store_align` at 64 bits, the word operations (`addw` ...) and
+  64-bit caches.
+
 **Control registers**, `csr.v`
-- Machine mode: `mstatus` (MIE, MPIE; MPP always reads machine), `misa` (RV32IM),
+- Machine mode: `mstatus` (MIE, MPIE; MPP always reads machine), `misa` (from the
+  parameters; RV32IM by default),
   `mie`, `mip` (reads 0 until interrupts exist), `mtvec` (direct mode only),
   `mscratch`, `mepc`, `mcause`, `mtval`; `mvendorid`, `marchid`, `mimpid`,
-  `mconfigptr` read 0, `mhartid` = the `HART_ID` parameter of `riscv_module` (0 here).
+  `mconfigptr` read 0, `mhartid` = the `HART_ID` parameter.
 - Counters: `cycle` (clock cycles since reset) and `instret` (instructions
   retired), 64-bit with their high words, read-only to user code; the machine
   aliases `mcycle` / `minstret` can be written, and a write replaces that cycle's

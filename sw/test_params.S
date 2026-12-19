@@ -1,0 +1,83 @@
+// test_params.S - the core's parameters. sim/run.sh params runs it on a core with
+//   RESET_PC = 0x100, MTVEC_RESET = 0x200, HART_ID = 3, EN_M = 0
+// so it fails on the default core. At address 0, where the default core would start,
+// is a jump to fail (check 1).
+//
+//   RESET_PC      the program starts at 0x100
+//   MTVEC_RESET   the first trap reaches the handler at 0x200 although the program
+//                 never writes mtvec
+//   HART_ID       mhartid reads 3
+//   EN_M = 0      misa has no M bit, and all eight multiply and divide instructions
+//                 are illegal: cause 2, mtval = the instruction, rd not written
+//
+// The handler counts traps in s8, saves mcause (s9), mepc (s10) and mtval (s11), and
+// returns behind the trapping instruction.
+#include "common.h"
+
+// one M instruction: it must trap as illegal and leave its rd (a0) alone
+.macro ILLEGAL_M insn, num
+  addi s7, s7, 1
+  li   a0, 0x55
+7001: \insn a0, a1, a2
+  li   gp, \num
+  bne  s8, s7, fail
+  li   t6, 2
+  bne  s9, t6, fail
+  la   t6, 7001b
+  bne  s10, t6, fail
+  lw   t6, 0(t6)               // mtval is the instruction itself
+  bne  s11, t6, fail
+  li   t6, 0x55
+  bne  a0, t6, fail
+.endm
+
+  .section .text.init
+  .globl _start
+_start:
+  li   gp, 1
+  j    fail                    // started at 0: RESET_PC did not work
+
+  .org 0x100
+  li   s7, 0
+  li   s8, 0
+  auipc a0, 0                  // the PC, 8 bytes behind RESET_PC
+  CHECK a0, 0x108, 2
+  csrr a0, mtvec
+  CHECK a0, 0x200, 3
+  csrr a0, mhartid
+  CHECK a0, 3, 4
+  csrr a0, misa
+  CHECK a0, 0x40000100, 5      // RV32I: no M bit
+  j    part2
+
+  .org 0x200                   // MTVEC_RESET
+handler:
+  csrr s9, mcause
+  csrr s10, mepc
+  csrr s11, mtval
+  addi s8, s8, 1
+  addi tp, s10, 4
+  csrw mepc, tp
+  mret
+
+part2:
+  addi s7, s7, 1
+  ecall
+  CHECKR s8, s7, 6
+  CHECK s9, 11, 7
+  li   a1, 1000
+  li   a2, 7
+  ILLEGAL_M mul,    8
+  ILLEGAL_M mulh,   9
+  ILLEGAL_M mulhsu, 10
+  ILLEGAL_M mulhu,  11
+  ILLEGAL_M div,    12
+  ILLEGAL_M divu,   13
+  ILLEGAL_M rem,    14
+  ILLEGAL_M remu,   15
+  add  a0, a1, a2              // ordinary arithmetic is untouched
+  CHECK a0, 1007, 16
+  CHECKR s8, s7, 17
+  j    pass
+
+  TEST_END

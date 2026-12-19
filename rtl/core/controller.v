@@ -1,4 +1,9 @@
-module controller(
+module controller #(
+  parameter DATA_WIDTH = 32,   // 32 or 64: which instructions are legal
+  parameter EN_M = 1,          // multiply and divide
+  parameter EN_A = 0,          // atomics
+  parameter EN_S = 0           // supervisor mode
+) (
   input         clk,
   input         reset,
   input  [31:0] instr,         // decode stage
@@ -82,7 +87,7 @@ module controller(
     .aluop      (aluopd)
   );
 
-  aludec ad (
+  aludec #(.DATA_WIDTH(DATA_WIDTH)) ad (
     .opb5       (op[5]),
     .opb3       (op[3]),
     .funct3     (funct3),
@@ -94,28 +99,58 @@ module controller(
     .muldiv     (muldivd)
   );
 
-  // Which instructions exist: RV32I, M, Zicsr, fence / fence.i and the machine-mode
-  // system instructions. Everything else, including any compressed encoding and the
-  // all-zero word, is an illegal instruction. Atomics (milestone 2) and supervisor
-  // instructions (milestone 5) are illegal until they are built.
+  // Which instructions exist: RV32I, Zicsr, fence / fence.i and the machine-mode
+  // system instructions, plus what the parameters add: M, A, supervisor mode, and
+  // the 64-bit loads, stores and word operations. Everything else, including any
+  // compressed encoding and the all-zero word, is an illegal instruction. csr.v
+  // builds misa from the same parameters. Being legal only means "does not trap":
+  // riscv_module refuses parameters whose instructions are not built yet.
   localparam OP_SYSTEM = 7'b1110011;
   localparam ECALL  = 32'h0000_0073, EBREAK = 32'h0010_0073,
-             MRET   = 32'h3020_0073, WFI    = 32'h1050_0073;
+             MRET   = 32'h3020_0073, WFI    = 32'h1050_0073, SRET = 32'h1020_0073;
+  localparam [0:0] RV64  = (DATA_WIDTH == 64);
+  localparam [0:0] HAS_M = (EN_M != 0), HAS_A = (EN_A != 0), HAS_S = (EN_S != 0);
+
+  // Immediate shifts of 64-bit registers use bit 25 as a sixth shift-amount bit
+  wire [6:0] shift7   = {funct7[6:1], funct7[0] & ~RV64};
+  wire       base7    = (funct7 == 7'b0000000);
+  wire       alt7     = (funct7 == 7'b0100000);                  // sub, sra
+  wire       muldiv7  = (funct7 == 7'b0000001) && HAS_M;
+  wire       sfencevma = HAS_S && (funct7 == 7'b0001001) && (instr[11:7] == 5'd0);
+  // Atomics: the operation is in the top five bits; lr has no second operand
+  reg amo_op;
+  always @(*) begin
+    case (instr[31:27])
+      5'b00010: amo_op = (instr[24:20] == 5'd0);                                          // lr
+      5'b00011, 5'b00001, 5'b00000, 5'b00100, 5'b01100, 5'b01000,                         // sc swap add xor and or
+      5'b10000, 5'b10100, 5'b11000, 5'b11100: amo_op = 1'b1;                              // min max minu maxu
+      default:  amo_op = 1'b0;
+    endcase
+  end
+
   reg legal;
   always @(*) begin
     case (op)
-      7'b0000011: legal = (funct3 != 3'b011) && (funct3 != 3'b110) && (funct3 != 3'b111); // loads
+      7'b0000011: legal = (funct3 != 3'b111) && (RV64 || (funct3 != 3'b011 && funct3 != 3'b110)); // loads (ld, lwu: 64)
       7'b0001111: legal = (funct3 == 3'b000) || (funct3 == 3'b001);                       // fence, fence.i
-      7'b0010011: legal = (funct3 == 3'b001) ? (funct7 == 7'b0000000) :                   // slli: shamt < 32
-                          (funct3 == 3'b101) ? (funct7 == 7'b0000000 || funct7 == 7'b0100000) : 1'b1;
+      7'b0010011: legal = (funct3 == 3'b001) ? (shift7 == 7'b0000000) :                   // slli: shamt < DATA_WIDTH
+                          (funct3 == 3'b101) ? (shift7 == 7'b0000000 || shift7 == 7'b0100000) : 1'b1;
+      7'b0011011: legal = RV64 && ((funct3 == 3'b000) || (funct3 == 3'b001 && base7) ||   // addiw slliw
+                                   (funct3 == 3'b101 && (base7 || alt7)));                // srliw sraiw
       7'b0010111, 7'b0110111, 7'b1101111: legal = 1'b1;                                   // auipc, lui, jal
-      7'b0100011: legal = (funct3 == 3'b000) || (funct3 == 3'b001) || (funct3 == 3'b010); // stores
-      7'b0110011: legal = (funct7 == 7'b0000000) || (funct7 == 7'b0000001) ||             // ALU, M
-                          (funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101)); // sub, sra
+      7'b0100011: legal = (funct3 == 3'b000) || (funct3 == 3'b001) || (funct3 == 3'b010) || // stores
+                          (RV64 && funct3 == 3'b011);                                     // sd
+      7'b0110011: legal = base7 || muldiv7 ||                                             // ALU, M
+                          (alt7 && (funct3 == 3'b000 || funct3 == 3'b101));               // sub, sra
+      7'b0111011: legal = RV64 && (((base7 || alt7) && (funct3 == 3'b000 || funct3 == 3'b101)) || // addw subw srlw sraw
+                                   (base7 && funct3 == 3'b001) ||                         // sllw
+                                   (muldiv7 && (funct3 == 3'b000 || funct3[2])));         // mulw divw divuw remw remuw
+      7'b0101111: legal = HAS_A && amo_op && (funct3 == 3'b010 || (RV64 && funct3 == 3'b011)); // atomics
       7'b1100011: legal = (funct3 != 3'b010) && (funct3 != 3'b011);                       // branches
       7'b1100111: legal = (funct3 == 3'b000);                                             // jalr
       OP_SYSTEM:  legal = (funct3 == 3'b000) ? (instr == ECALL || instr == EBREAK ||
-                                                instr == MRET  || instr == WFI)
+                                                instr == MRET  || instr == WFI ||
+                                                (HAS_S && instr == SRET) || sfencevma)
                                              : (funct3 != 3'b100);  // CSR: address checked in execute
       default:    legal = 1'b0;
     endcase

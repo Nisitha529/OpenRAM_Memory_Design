@@ -4,8 +4,8 @@
 // mask picks the lanes the store really writes. Copying instead of shifting
 // keeps the data independent of the address; only the 4-bit mask uses it.
 //   size (funct3[1:0] of the store): 00 sb, 01 sh, 10 sw
-// Misaligned accesses are not trapped: sh writes the half-word selected by
-// addr[1], sw ignores addr[1:0].
+// Misaligned stores trap and write nothing (datapath.v, misal_e).
+// 32-bit only: sd would be needed at DATA_WIDTH = 64.
 module store_align(
   input      [1:0]  size,
   input      [1:0]  addr,       // byte offset in the word
