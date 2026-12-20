@@ -44,7 +44,8 @@ module riscv_soc #(
   parameter EN_M = 1,
   parameter EN_A = 0,
   parameter EN_S = 0,
-  parameter EN_U = 0
+  parameter EN_U = 0,
+  parameter EN_TRACE = 0
 ) (
   input          clk,
   input          rst,
@@ -82,6 +83,13 @@ module riscv_soc #(
   wire [3:0]  dreq_wmask, wmaskm;
   wire        dreq_we, dreq_re, memwritem, memreadm;
   wire        freeze;
+  // Trace port of the core. It stays inside the chip; testbenches read these wires.
+  wire        trace_valid, trace_trap, trace_load, trace_store;
+  wire [31:0] trace_pc, trace_insn, trace_tval, trace_rd_data, trace_addr, trace_store_data;
+  wire [4:0]  trace_rd;
+  wire [3:0]  trace_cause, trace_mask;
+  wire        unused_trace = &{1'b0, trace_valid, trace_trap, trace_load, trace_store, trace_pc, trace_insn,
+                               trace_tval, trace_rd_data, trace_addr, trace_store_data, trace_rd, trace_cause, trace_mask};
 
   riscv_module
 `ifndef GL                                 // a gate-level netlist has no parameters
@@ -92,7 +100,8 @@ module riscv_soc #(
     .EN_M        (EN_M),
     .EN_A        (EN_A),
     .EN_S        (EN_S),
-    .EN_U        (EN_U)
+    .EN_U        (EN_U),
+    .EN_TRACE    (EN_TRACE)
   )
 `endif
   core (
@@ -113,6 +122,21 @@ module riscv_soc #(
     .dreq_addr   (dreq_addr),
     .dreq_wdata  (dreq_wdata),
     .dreq_wmask  (dreq_wmask)
+`ifndef GL
+    , .trace_valid (trace_valid)
+    , .trace_pc (trace_pc)
+    , .trace_insn (trace_insn)
+    , .trace_trap (trace_trap)
+    , .trace_cause (trace_cause)
+    , .trace_tval (trace_tval)
+    , .trace_rd (trace_rd)
+    , .trace_rd_data (trace_rd_data)
+    , .trace_load (trace_load)
+    , .trace_store (trace_store)
+    , .trace_addr (trace_addr)
+    , .trace_mask (trace_mask)
+    , .trace_store_data (trace_store_data)
+`endif
   );
 
   // ---------------- address decode ----------------

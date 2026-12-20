@@ -48,14 +48,13 @@ _start:
   sw   t0, 8(s3)
   sw   zero, 12(s3)            // section 7 checks nothing is stored here
 
-  // ---- 1. mtvec: direct mode only, so its two low bits read 0 ----
+  // ---- 1. mtvec reads back (its two low bits: sim/tb_params.v) ----
   la   t0, trap_handler
-  addi t1, t0, 1
-  csrw mtvec, t1
+  csrw mtvec, t0
   csrr a0, mtvec
   CHECKR a0, t0, 1
 
-  // ---- 2. ecall, ebreak: cause 11 / 3, mtval = 0 ----
+  // ---- 2. ecall, ebreak: cause 11 / 3 ----
   li   s11, -1
 t_ecall:
   ecall
@@ -65,7 +64,13 @@ t_ecall:
 t_ebreak:
   ebreak
   TRAPPED 3, t_ebreak, 4
-  CHECK s11, 0, 5
+  // The specification allows two values in mtval here: 0 (this core) or the PC (Spike).
+  // No branch on it, so that both simulators take the same path.
+  snez t0, s11
+  sub  t1, s11, s10
+  snez t1, t1
+  and  t0, t0, t1              // 1 if it is neither of them
+  CHECK t0, 0, 5
 
   // ---- 3. illegal instructions: cause 2, mtval = the instruction, rd not written ----
   li   a0, 0x55

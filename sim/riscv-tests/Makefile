@@ -8,7 +8,9 @@ FLAGS   = -march=rv32ima -mabi=ilp32 -static -mcmodel=medany -nostdlib -nostartf
           -Ienv/p -Iisa/macros/scalar -T link.ld
 COMMON  = env/p/riscv_test.h env/encoding.h link.ld isa/macros/scalar/test_macros.h
 
-all: $(foreach s,$(SUITES),$(patsubst isa/$(s)/%.S,$(BUILD)/$(s)-%.hex,$(wildcard isa/$(s)/*.S)))
+HEX = $(foreach s,$(SUITES),$(patsubst isa/$(s)/%.S,$(BUILD)/$(s)-%.hex,$(wildcard isa/$(s)/*.S)))
+# Spike needs the .elf files
+all: $(HEX) $(HEX:.hex=.elf)
 
 define suite_rule
 $(BUILD)/$(1)-%.elf: isa/$(1)/%.S $(COMMON)
@@ -21,4 +23,4 @@ $(foreach s,$(SUITES),$(eval $(call suite_rule,$(s))))
 	$(PREFIX)objcopy -O binary $< $*.bin
 	python3 ../../sw/bin2hex.py $*.bin $@
 
-.PRECIOUS: %.elf
+.SECONDARY:

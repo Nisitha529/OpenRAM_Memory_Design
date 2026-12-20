@@ -59,13 +59,6 @@ _start:
   csrr s5, mcycle              // m-mode alias of cycle
   sub  s6, s5, s4
   CHECK_RANGE s6, 1, 64, 8
-  li   s0, 1000000007
-  li   s1, 12345
-  rdcycle s4
-  div  a3, s0, s1              // 33 cycles in execute
-  rdcycle s5
-  sub  s6, s5, s4
-  CHECK_RANGE s6, 34, 160, 9
   li   t0, 0x01000000
   csrw mcycle, t0              // set the counter ...
   rdcycle s5
@@ -75,6 +68,9 @@ _start:
   rdcycle s7
   sub  s6, s7, s5
   CHECK_RANGE s6, 1, 64, 11
+
+  li   s0, 1000000007          // operands for sections 6, 7 and 9
+  li   s1, 12345
 
   // ---- 3. instret, straight-line code ----
   nop
@@ -156,6 +152,15 @@ _start:
   csrrs  x0, cycle, x0
   csrrci x0, instret, 0
   CHECK a0, 5, 23
+
+  // ---- 9. a divide takes 33 cycles in execute ----
+  // Last, because Spike has no pipeline: there a divide takes one cycle and this
+  // check fails, which ends the comparison of sim/run.sh spike.
+  rdcycle s4
+  div  a3, s0, s1
+  rdcycle s5
+  sub  s6, s5, s4
+  CHECK_RANGE s6, 34, 160, 9
 
   // cycle values differ between the ideal and the cached run
   li   s4, 0

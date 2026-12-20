@@ -9,6 +9,9 @@
 #   sim/run.sh ideal  <prog>    core with perfect memories
 #   sim/run.sh cached <prog>    core + L1I + L1D + L2 + DRAM
 #   sim/run.sh official [name]  official RISC-V tests: all, one suite (rv32ui) or one test (rv32ui/add)
+#   sim/run.sh spike [name]     run programs on the core and on the Spike simulator, and compare every
+#                               instruction: all, one program (test_trap), one suite (rv32mi) or one test
+#                               (rv32mi/csr). Needs Spike: sim/build_spike.sh builds it
 #   sim/run.sh all              all of the above except the array and accelerator unit tests: every
 #                               program in both modes + register compare, then test_matmul
 #                               (accelerator) on the cached SoC and the official tests
@@ -21,7 +24,8 @@
 #     for the short programs, Verilator for test_matmul (see pick_sim below)
 #   STALL=<percent> random pipeline stalls for ideal (default 0)
 #   PARAMS="NAME=value ..." core parameters for ideal and cached, in decimal: HART_ID, RESET_PC,
-#     MTVEC_RESET, EN_M (see rtl/core/riscv_module.v). The programs expect the defaults.
+#     MTVEC_RESET, EN_M, EN_TRACE (see rtl/core/riscv_module.v). The programs expect the defaults.
+#   SPIKE=<file> the Spike program (default /data/spike/install/bin/spike)
 #   MAX_CYCLES=<n> simulation timeout (default 500000)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
 # <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap).
@@ -81,7 +85,8 @@ run_l1d() {
   grep -q '^PASS' $BUILD/l1d.log
 }
 
-# Build tb_soc for a mode (ideal or cached); TB is then the command to run it from $BUILD
+# Build tb_soc for a mode (ideal or cached); TB is then the command to run it from $BUILD.
+# TAG keeps a build with other PARAMS apart from the ordinary one.
 build_tb() {  # mode sim
   over=""
   for p in ${PARAMS:-}; do
@@ -98,12 +103,12 @@ build_tb() {  # mode sim
     # Lint warnings are off here: this is for speed, OpenLane lints the RTL
     verilator --binary --timing -O3 -j 0 $defs $over --top-module tb_soc --x-assign fast --x-initial fast \
       -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -CFLAGS "-O3 -march=native" \
-      -Mdir $BUILD/verilator_$1 -o tb $srcs > $BUILD/verilator_$1.log 2>&1 \
-      || { tail -20 $BUILD/verilator_$1.log; exit 1; }
-    TB=./verilator_$1/tb
+      -Mdir $BUILD/verilator_$1${TAG:-} -o tb $srcs > $BUILD/verilator_$1${TAG:-}.log 2>&1 \
+      || { tail -20 $BUILD/verilator_$1${TAG:-}.log; exit 1; }
+    TB=./verilator_$1${TAG:-}/tb
   else
-    iverilog -g2005 $defs $over -o $BUILD/tb_$1.vvp $srcs
-    TB="vvp -n tb_$1.vvp"
+    iverilog -g2005 $defs $over -o $BUILD/tb_$1${TAG:-}.vvp $srcs
+    TB="vvp -n tb_$1${TAG:-}.vvp"
   fi
 }
 
@@ -181,6 +186,92 @@ run_official() {  # [suite | suite/test] ...
     echo "OFFICIAL: FAIL"; return 1
   fi
   echo "OFFICIAL: PASS (nothing unexpected)"
+}
+
+# Compare the core with Spike, the reference simulator of RISC-V International. Each
+# program runs on the core three ways (as in run_official) with the trace port on, and
+# once on Spike; compare_trace.py then checks every instruction. The verdict of an official
+# test does not matter here: a test for something the core lacks must fail in the same way
+# on Spike. Our own programs must also pass. A difference is expected only for a test and
+# a mode in known_failures.
+SPIKE=${SPIKE:-/data/spike/install/bin/spike}
+have_spike() { [ -x "$SPIKE" ]; }
+
+spike_one() {  # name elf hex (runs in $BUILD; tb_ideal, tb_cached, SPIKE are exported)
+  out=spike/$(echo $1 | tr / -)
+  for how in memory stalls caches; do
+    case $how in
+      memory) run="$tb_ideal" ;;
+      stalls) run="$tb_ideal +stall=30" ;;
+      caches) run="$tb_cached" ;;
+    esac
+    $run +prog=$3 +trace=$out.$how.trace +max_cycles=500000 2>&1 | grep -vE ' (Reading|Writing) ' > $out.$how.log
+  done
+  # The program ends Spike by writing tohost. The limit only matters if it never does:
+  # Spike counts it in blocks of 5000 instructions, and a trap or a wfi uses up its block.
+  limit=$(awk '/exception|\(0x10500073\)/ {t++} END {print NR + 5000 * (t + 4)}' $out.memory.trace)
+  timeout 120 "$SPIKE" --isa=rv32im_zicsr_zifencei_zicntr --priv=m --pmpregions=0 --triggers=0 \
+    --disable-dtb --no-dm --wfi-as-nop -m0x0:0x40000 --instructions=$limit \
+    -l --log-commits --log=$out.spike $2 > $out.spike.out 2>&1 || true
+  for how in memory stalls caches; do
+    if python3 ../compare_trace.py $1 $out.$how.trace $out.spike > $out.$how.cmp 2>&1; then rm -f $out.$how.trace; fi
+  done
+  grep -q DIFFERENT $out.*.cmp || rm -f $out.spike       # these get large
+}
+
+run_spike() {  # [program | suite | suite/test] ...
+  have_spike || { echo "SPIKE   : $SPIKE not found; sim/build_spike.sh builds it"; return 1; }
+  T=riscv-tests; sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
+  list=""
+  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap rv32ui rv32um rv32ua rv32mi}; do
+    if [ -f $ROOT/sw/$arg.S ]; then build_prog $arg; list="$list $arg"
+    elif [ -d $T/isa/${arg%%/*} ]; then
+      make -s -j "$(nproc)" -C $T SUITES="${arg%%/*}" >/dev/null
+      case "$arg" in
+        */*) list="$list $arg" ;;
+        *)   list="$list $(cd $T/isa && ls $arg/*.S | sed 's/\.S$//')" ;;
+      esac
+    else echo "no such program or suite: $arg"; return 1; fi
+  done
+  PARAMS=EN_TRACE=1 TAG=_trace build_tb ideal $sim;  tb_ideal=$TB
+  PARAMS=EN_TRACE=1 TAG=_trace build_tb cached $sim; tb_cached=$TB
+  rm -rf $BUILD/spike; mkdir -p $BUILD/spike
+  export tb_ideal tb_cached SPIKE; export -f spike_one
+  for t in $list; do
+    case $t in
+      */*) f=riscv-tests/$(echo $t | tr / -) ;;
+      *)   f=../$ROOT/sw/$t ;;
+    esac
+    echo "$t $f.elf $f.hex"
+  done | (cd $BUILD && xargs -P "$(nproc)" -L1 bash -c 'spike_one "$@"' _)
+
+  echo "Every instruction compared with Spike ($sim)"
+  printf '%-12s %-18s %-18s %s\n' "" "perfect memory" "random stalls" "real caches"
+  expected=""; surprises=0
+  for group in $(printf '%s\n' $list | sed 's|/.*||' | uniq); do
+    line=$(printf '%-12s' $group)
+    for how in memory stalls caches; do
+      same=0; total=0
+      for t in $(printf '%s\n' $list | grep -E "^$group(/|\$)"); do
+        total=$((total + 1)); cmp=$BUILD/spike/$(echo $t | tr / -).$how.cmp
+        if [ $group = $t ] && ! grep -q '^RESULT  : PASS' ${cmp%.cmp}.log; then
+          surprises=$((surprises + 1)); echo "--- $t ($how) does not pass on the core:"; grep -E 'FAIL|TIMEOUT|MISMATCH' ${cmp%.cmp}.log; continue
+        fi
+        if grep -q 'same as Spike' $cmp; then same=$((same + 1)); continue; fi
+        why=$(awk -v t="$t" -v h="$how" '!/^#/ && $1 == t && ($2 == "all" || $2 == h) {$1 = $2 = ""; sub(/^ +/, ""); print; exit}' $T/known_failures)
+        if [ -n "$why" ]; then expected="$expected  $t ($how): $why\n"
+        else surprises=$((surprises + 1)); [ $surprises -gt 5 ] || { echo "--- $t ($how)"; cat $cmp; }; fi
+      done
+      line="$line $(printf '%-18s' "$same of $total")"
+    done
+    echo "$line"
+  done
+  cat $BUILD/spike/*.cmp | awk '/same as Spike/ {match($0, /\([0-9]+ instr/); n += substr($0, RSTART + 1); match($0, /[0-9]+ traps/); t += substr($0, RSTART);
+      if (match($0, /[0-9]+ open/)) o += substr($0, RSTART)} END {printf "Compared: %d instructions and traps, %d of them traps; %d open values not compared (see compare_trace.py)\n", n, t, o}'
+  sed -n 's/^TRACE   : \(.*\): same as Spike (\([0-9]*\) .*stopped at \(.*\))$/  \1: compared up to instruction \2; it stops at \3/p' $BUILD/spike/*.cmp | sort -u
+  [ -z "$expected" ] || { echo "Expected to differ today:"; printf "$expected"; }
+  if [ $surprises -gt 0 ]; then echo "SPIKE   : FAIL ($surprises unexpected differences, logs in sim/$BUILD/spike)"; return 1; fi
+  echo "SPIKE   : PASS"
 }
 
 run_gl() {  # mode prog
@@ -269,6 +360,7 @@ case "$1" in
   divider) run_divider ;;
   params)  run_params ;;
   official) shift; run_official "$@" ;;
+  spike)  shift; run_spike "$@" ;;
   ideal)  run_prog ideal  "${2:-test_core}" ;;
   cached) run_prog cached "${2:-test_core}" ;;
   all)
@@ -289,6 +381,8 @@ case "$1" in
     # accelerator (DMA) vs software: cached SoC only, about 850k cycles
     MAX_CYCLES=3000000 run_prog cached test_matmul || bad="$bad test_matmul"
     run_official || bad="$bad official"
+    if have_spike; then run_spike || bad="$bad spike"
+    else echo "SPIKE   : skipped, $SPIKE not found (sim/build_spike.sh builds it)"; fi
     echo "============================================================"
     if [ -n "$bad" ]; then echo "ALL     : FAILED:$bad"; exit 1; fi
     echo "ALL     : everything passed" ;;

@@ -1,6 +1,6 @@
 # RISC-V Core Roadmap
 
-**Updated:** 2026-12-19
+**Updated:** 2026-12-20
 **Part of:** [ROADMAP.md](ROADMAP.md), which shows how the core fits with the other domains
 **Requirement IDs** (such as TRAP-1) come from `riscv_core_requirements.md`, kept in `MOODLE/Linux_kernel_development/`
 
@@ -74,7 +74,14 @@ the two failures are `breakpoint` and `pmpaddr`, as planned.
   flag per extension. When atomics, supervisor mode or user mode are built, set the flag's default to 1 and remove its
   check in `riscv_module.v`: `misa` and the list of legal instructions are already prepared. The full core still builds
   only at 32 bits. The default core is proven identical to the one before this change.
-- **Still open from milestone 1:** the trace port and the comparison with Spike (simulation roadmap, step 3).
+- **Trace port and Spike (2026-12-20):** the core matches Spike on every instruction of our programs and the official
+  tests, except where a feature is known to be missing. A one-off run of 5,500 random programs (17 million
+  instructions, 769,000 traps) found no difference either; its generator is not in the repo.
+- **Control registers:** reading all 4,096 addresses on both shows that the core lacks only registers the requirements
+  call optional (`mstatush`, `mcountinhibit`, `mhpm*`, the debug triggers), and `time`, which comes with milestone 4.
+  They trap, as TRAP-2 asks.
+
+This completes milestone 1.
 
 ### Step 3: atomics, interrupts and `fence.i` (milestone 2)
 

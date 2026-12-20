@@ -1,6 +1,6 @@
 # Project Roadmap
 
-**Updated:** 2026-12-19
+**Updated:** 2026-12-20
 
 This page shows where the project is going and the path for each part of it. The linked documents hold the details.
 
@@ -102,7 +102,7 @@ The experiments ran on 2026-12-16 in a scratch copy. None of this is in the repo
 
 | Step | Build | Requirements | Milestone |
 |---|---|---|---|
-| 1 | Trace port: report every finished instruction | SOC-6 | 1 (**next**: the last part of milestone 1) |
+| 1 | Trace port: report every finished instruction | SOC-6 | 1 (**done**, 2026-12-20) |
 | 2 | Timer compatible with SiFive's CLINT | SOC-1 | 2 |
 | 3 | QEMU's address map, a 16550 console, and an interrupt controller compatible with SiFive's PLIC | SOC-2, SOC-3 | 3 |
 | 4 | Configurable reset address (**done**: the `RESET_PC` parameter, 2026-12-19), boot code, device tree | SOC-4, SOC-5 | 4 |
@@ -163,7 +163,7 @@ stalls, and the real caches.
 |---|---|---|---|
 | 1 | Verilator in `sim/run.sh` | – | **Done** (2026-12-16) |
 | 2 | The official RISC-V tests in `sim/` | 1 | **Done** (2026-12-16). The machine-mode suite `rv32mi` joined with traps (2026-12-18). |
-| 3 | Compare every finished instruction with the Spike simulator, through the trace port | 1 onwards | **Next** |
+| 3 | Compare every finished instruction with the Spike simulator, through the trace port | 1 onwards | **Done** for milestone 1 (2026-12-20): `sim/run.sh spike`. Interrupts will need more, because Spike must take them at the same instruction (milestone 2). |
 | 4 | A timer interrupt every few hundred cycles during the tests, plus random stalls | 2 | The random stalls are done |
 | 5 | A dedicated Verilator program with a console and a memory loader, for booting Linux | 3, 4 | To do |
 | 6 | Compare the out-of-order core with the in-order core | 10 | To do |
@@ -221,8 +221,8 @@ larger caches and 64 MB of RAM are for simulation and FPGA only.
 
 These three jobs do not depend on each other:
 
-1. **Core:** finish milestone 1 with the trace port and a comparison with Spike. The traps are done (2026-12-18).
-   Then milestone 2: atomics, interrupts, `fence.i`.
+1. **Core:** milestone 2: atomics, interrupts, `fence.i`. Milestone 1 is finished (2026-12-20): traps, the trace port,
+   and a comparison of every instruction with Spike.
 2. **Software:** build the patched kernel in QEMU (milestone 7). It carries the biggest unknown, so learn early whether
    it works.
 3. **Chip:** tag today's version and start the OpenLane run one night.
@@ -236,7 +236,7 @@ The write-through L1D is a good fourth job. It is small, already proven in an ex
 | Risk | What we do about it |
 |---|---|
 | Rust on 32-bit RISC-V is not supported upstream | Do milestone 7 early; the C driver is the fallback |
-| A fault that fails to stop a younger store corrupts memory silently | The trap rules (core roadmap, section 4) are built, and `test_trap` checks this case on the real caches. Compare with Spike from milestone 1. |
+| A fault that fails to stop a younger store corrupts memory silently | The trap rules (core roadmap, section 4) are built, `test_trap` checks this case on the real caches, and every instruction is compared with Spike. |
 | Traps, virtual memory and out-of-order get mixed up | Follow the milestone order, and finish each one before starting the next |
 | The accelerator plans drift away from what Linux needs | Accelerator steps 3 and 4 merge only after milestones 8 and 9 |
 

@@ -6,7 +6,8 @@ module datapath #(
   parameter EN_M = 1,          // multiply and divide
   parameter EN_A = 0,          // atomics
   parameter EN_S = 0,          // supervisor mode
-  parameter EN_U = 0           // user mode
+  parameter EN_U = 0,          // user mode
+  parameter EN_TRACE = 0       // trace port (trace.v)
 ) (
   input             clk,
   input             reset,
@@ -67,7 +68,23 @@ module datapath #(
   output     [DATA_WIDTH-1:0] imem_addr,    // CACHE: fetch address for the next cycle
   output     [DATA_WIDTH-1:0] aluresulte,   // CACHE: data address for the next cycle
   output     [DATA_WIDTH-1:0] storedatae,   // CACHE: store data for the next cycle (byte lanes)
-  output     [DATA_WIDTH/8-1:0] wmaske        // CACHE: store byte mask for the next cycle
+  output     [DATA_WIDTH/8-1:0] wmaske,       // CACHE: store byte mask for the next cycle
+  // trace port (trace.v); all zero without EN_TRACE
+  input             memreadm,
+  input             memwritem,
+  output trace_valid,
+  output [DATA_WIDTH-1:0] trace_pc,
+  output [31:0] trace_insn,
+  output trace_trap,
+  output [3:0] trace_cause,
+  output [DATA_WIDTH-1:0] trace_tval,
+  output [4:0] trace_rd,
+  output [DATA_WIDTH-1:0] trace_rd_data,
+  output trace_load,
+  output trace_store,
+  output [DATA_WIDTH-1:0] trace_addr,
+  output [DATA_WIDTH/8-1:0] trace_mask,
+  output [DATA_WIDTH-1:0] trace_store_data
 );
 
   wire [DATA_WIDTH-1:0] pcd, pce, aluresultw, readdataw, loaddataw;
@@ -397,5 +414,58 @@ module datapath #(
     .s   (resultsrcw),
     .y   (resultw)
   );
+
+  // Trace port: watches the commit point and writeback, changes nothing
+  generate
+  if (EN_TRACE != 0) begin : g_trace
+    trace #(.DATA_WIDTH(DATA_WIDTH)) u_trace(
+      .clk         (clk),
+      .reset       (reset),
+      .freeze      (freeze),
+      .instre      (instre),
+      .commit_m    (commit_m),
+      .trap_m      (trap_m),
+      .causem      (causem),
+      .tvalm       (xdatam),
+      .memreadm    (memreadm),
+      .memwritem   (memwritem),
+      .writedatam  (writedatam),
+      .wmaskm      (wmaskm),
+      .pcplus4w    (pcplus4w),
+      .aluresultw  (aluresultw),
+      .regwritew   (regwritew),
+      .rdw         (rdw),
+      .resultw     (resultw),
+      .valid       (trace_valid),
+      .pc          (trace_pc),
+      .insn        (trace_insn),
+      .trap        (trace_trap),
+      .cause       (trace_cause),
+      .tval        (trace_tval),
+      .rd          (trace_rd),
+      .rd_data     (trace_rd_data),
+      .load        (trace_load),
+      .store       (trace_store),
+      .addr        (trace_addr),
+      .mask        (trace_mask),
+      .store_data  (trace_store_data)
+    );
+  end else begin : g_no_trace
+    wire unused_bits = &{1'b0, memreadm, memwritem};
+    assign trace_valid      = 1'b0;
+    assign trace_pc         = {DATA_WIDTH{1'b0}};
+    assign trace_insn       = 32'd0;
+    assign trace_trap       = 1'b0;
+    assign trace_cause      = 4'd0;
+    assign trace_tval       = {DATA_WIDTH{1'b0}};
+    assign trace_rd         = 5'd0;
+    assign trace_rd_data    = {DATA_WIDTH{1'b0}};
+    assign trace_load       = 1'b0;
+    assign trace_store      = 1'b0;
+    assign trace_addr       = {DATA_WIDTH{1'b0}};
+    assign trace_mask       = {(DATA_WIDTH/8){1'b0}};
+    assign trace_store_data = {DATA_WIDTH{1'b0}};
+  end
+  endgenerate
 
 endmodule

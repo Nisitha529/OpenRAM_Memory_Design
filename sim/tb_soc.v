@@ -13,7 +13,10 @@
 //   +stall=<percent>   IDEAL only: freeze the pipeline in that share of the cycles, at
 //                      random (the same cycles in every run), to imitate slow memory
 //
-// Parameters HART_ID, RESET_PC, MTVEC_RESET and EN_M go to the core (riscv_module.v);
+//   +trace=<file>      write every finished or trapping instruction, in the format of Spike's
+//                      logs (needs EN_TRACE=1; sim/run.sh spike compares it with Spike)
+//
+// Parameters HART_ID, RESET_PC, MTVEC_RESET, EN_M and EN_TRACE go to the core (riscv_module.v);
 // sim/run.sh sets them with PARAMS="NAME=value ...".
 //
 // Programs may store up to 8 performance counters at 0x3ff10.. (printed as Perf[n]).
@@ -26,7 +29,8 @@ module tb_soc #(
   parameter [31:0] HART_ID     = 32'd0,
   parameter [31:0] RESET_PC    = 32'd0,
   parameter [31:0] MTVEC_RESET = 32'd0,
-  parameter EN_M = 1
+  parameter EN_M = 1,
+  parameter EN_TRACE = 0
 );
 
   localparam MEM_WORDS = 1 << 16;          // 256 KB
@@ -50,6 +54,12 @@ module tb_soc #(
   wire        memwritem, memreadm, freeze;
   wire [31:0] aluresultm, writedatam;
   wire [3:0]  wmaskm;                      // store byte mask (sb / sh / sw)
+
+  // Trace port of the core (rtl/core/trace.v)
+  wire        trace_valid, trace_trap, trace_load, trace_store;
+  wire [31:0] trace_pc, trace_insn, trace_tval, trace_rd_data, trace_addr, trace_store_data;
+  wire [4:0]  trace_rd;
+  wire [3:0]  trace_cause, trace_mask;
 
   // A store writes only the bytes its mask selects
   function [31:0] merge(input [31:0] old, input [31:0] data, input [3:0] mask);
@@ -82,7 +92,7 @@ module tb_soc #(
 
   riscv_module
 `ifndef GL                                 // a gate-level netlist has no parameters
-  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M))
+  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_TRACE(EN_TRACE))
 `endif
   core (
     .clk(clk), .reset(rst),
@@ -91,6 +101,11 @@ module tb_soc #(
     .writedatam(writedatam), .wmaskm(wmaskm), .readdatam(readdatam),
     .freeze(freeze), .imem_addr(), .memreadm(memreadm),
     .dreq_we(), .dreq_re(), .dreq_addr(), .dreq_wdata(), .dreq_wmask()
+`ifndef GL
+    , .trace_valid(trace_valid), .trace_pc(trace_pc), .trace_insn(trace_insn), .trace_trap(trace_trap), .trace_cause(trace_cause),
+    .trace_tval(trace_tval), .trace_rd(trace_rd), .trace_rd_data(trace_rd_data), .trace_load(trace_load),
+    .trace_store(trace_store), .trace_addr(trace_addr), .trace_mask(trace_mask), .trace_store_data(trace_store_data)
+`endif
   );
   assign instrf    = dmem[pcf[17:2]];
   assign readdatam = dmem[aluresultm[17:2]];
@@ -105,7 +120,7 @@ module tb_soc #(
   wire [12:0]  mem_addr;
   wire [255:0] mem_din, mem_dout;
 
-  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M)) soc (
+  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_TRACE(EN_TRACE)) soc (
     .clk(clk), .rst(rst),
     .l1d_flush(l1d_flush), .l2_flush(l2_flush),
     .l1d_busy(l1d_busy), .l2_busy(l2_busy),
@@ -124,6 +139,19 @@ module tb_soc #(
   assign writedatam = soc.writedatam;
   assign wmaskm     = soc.wmaskm;
   assign freeze     = soc.freeze;
+  assign trace_valid      = soc.trace_valid;
+  assign trace_pc         = soc.trace_pc;
+  assign trace_insn       = soc.trace_insn;
+  assign trace_trap       = soc.trace_trap;
+  assign trace_cause      = soc.trace_cause;
+  assign trace_tval       = soc.trace_tval;
+  assign trace_rd         = soc.trace_rd;
+  assign trace_rd_data    = soc.trace_rd_data;
+  assign trace_load       = soc.trace_load;
+  assign trace_store      = soc.trace_store;
+  assign trace_addr       = soc.trace_addr;
+  assign trace_mask       = soc.trace_mask;
+  assign trace_store_data = soc.trace_store_data;
   `define CORE soc.core
 
   // ---- statistics: every request an L1 sends to L2 is an L1 miss, etc. ----
@@ -144,6 +172,61 @@ module tb_soc #(
     for (dw = 0; dw < 4; dw = dw + 1)
       shadow[{soc.u_arb.x_addr, dw[1:0]}] <= soc.u_arb.x_din[dw*32 +: 32];
 `endif
+
+  // ---- trace file ----
+  // The format of Spike's logs, so that both can be read side by side:
+  //   core   0: 3 <pc> (<instruction>) x<rd> <value> mem <address> <stored value>
+  //   core   0: exception trap_<name>, epc <pc>    and the next line:  tval <value>
+  // The last record is the store to tohost.
+  integer        trace_fd = 0;
+  reg            trace_end = 0;
+  reg [1023:0]   trace_file;
+  initial if ($value$plusargs("trace=%s", trace_file)) begin
+    if (EN_TRACE == 0) begin
+      $display("+trace needs a core with EN_TRACE=1");
+      $finish;
+    end
+    trace_fd = $fopen(trace_file, "w");
+  end
+
+  always @(posedge clk) if (!rst && trace_fd != 0 && trace_valid && !trace_end) begin
+    if (trace_trap) begin
+      $fwrite(trace_fd, "core   0: exception trap_");
+      case (trace_cause)
+        4'd0:  $fwrite(trace_fd, "instruction_address_misaligned");
+        4'd1:  $fwrite(trace_fd, "instruction_access_fault");
+        4'd2:  $fwrite(trace_fd, "illegal_instruction");
+        4'd3:  $fwrite(trace_fd, "breakpoint");
+        4'd4:  $fwrite(trace_fd, "load_address_misaligned");
+        4'd5:  $fwrite(trace_fd, "load_access_fault");
+        4'd6:  $fwrite(trace_fd, "store_address_misaligned");
+        4'd7:  $fwrite(trace_fd, "store_access_fault");
+        4'd8:  $fwrite(trace_fd, "user_ecall");
+        4'd9:  $fwrite(trace_fd, "supervisor_ecall");
+        4'd11: $fwrite(trace_fd, "machine_ecall");
+        default: $fwrite(trace_fd, "cause_%0d", trace_cause);
+      endcase
+      $fdisplay(trace_fd, ", epc 0x%08h", trace_pc);
+      $fdisplay(trace_fd, "core   0:           tval 0x%08h", trace_tval);
+    end else begin
+      $fwrite(trace_fd, "core   0: 3 0x%08h (0x%08h)", trace_pc, trace_insn);
+      if (trace_rd != 0) $fwrite(trace_fd, " x%0d 0x%08h", trace_rd, trace_rd_data);
+      if (trace_load || trace_store) $fwrite(trace_fd, " mem 0x%08h", trace_addr);
+      if (trace_store)
+        case (trace_mask)
+          4'b1111: $fwrite(trace_fd, " 0x%08h", trace_store_data);
+          4'b0011: $fwrite(trace_fd, " 0x%04h", trace_store_data[15:0]);
+          4'b1100: $fwrite(trace_fd, " 0x%04h", trace_store_data[31:16]);
+          4'b0001: $fwrite(trace_fd, " 0x%02h", trace_store_data[7:0]);
+          4'b0010: $fwrite(trace_fd, " 0x%02h", trace_store_data[15:8]);
+          4'b0100: $fwrite(trace_fd, " 0x%02h", trace_store_data[23:16]);
+          4'b1000: $fwrite(trace_fd, " 0x%02h", trace_store_data[31:24]);
+          default: $fwrite(trace_fd, " bad byte mask %b", trace_mask);
+        endcase
+      $fdisplay(trace_fd, "");
+      if (trace_store && trace_addr == TOHOST) trace_end <= 1;
+    end
+  end
 
   // ---- statistics common to both modes ----
   // Counted until the program stores its result. All counters use non-blocking
@@ -193,6 +276,12 @@ module tb_soc #(
     #(4*`CLK_HALF - 1); rst = 0;
 
     while (!done && cycles < max_cycles) @(posedge clk);
+    // the record of the last store appears one stage after the store
+    if (trace_fd != 0) begin
+      for (i = 0; done && !trace_end && i < 1000; i = i + 1) @(posedge clk);
+      $fclose(trace_fd);
+      trace_fd = 0;
+    end
     #1;                                      // let the counters settle
 
     $display("------------------------------------------------------------");

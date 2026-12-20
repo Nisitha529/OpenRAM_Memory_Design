@@ -42,6 +42,8 @@
     MTVEC_RESET   trap handler address until software writes mtvec
     EN_M          multiply and divide; 0 removes the unit, and its instructions
                   are then illegal
+    EN_TRACE      1 builds the trace port (trace.v): one record on trace_* for every
+                  instruction that finishes or traps. With 0 the ports read zero
     EN_A EN_S EN_U  atomics, supervisor mode, user mode: not built yet, must be 0
     DATA_WIDTH    register and address width: must be 32. The trap logic, pipeline
                   registers, register file, muxes and immediates follow it. A
@@ -59,7 +61,8 @@ module riscv_module #(
   parameter EN_M = 1,
   parameter EN_A = 0,
   parameter EN_S = 0,
-  parameter EN_U = 0
+  parameter EN_U = 0,
+  parameter EN_TRACE = 0
 ) (
   input  clk,
   input  reset,
@@ -78,7 +81,21 @@ module riscv_module #(
   output        dreq_re,
   output [DATA_WIDTH-1:0] dreq_addr,
   output [DATA_WIDTH-1:0] dreq_wdata,
-  output [DATA_WIDTH/8-1:0] dreq_wmask
+  output [DATA_WIDTH/8-1:0] dreq_wmask,
+  // trace port (trace.v); all zero without EN_TRACE
+  output trace_valid,
+  output [DATA_WIDTH-1:0] trace_pc,
+  output [31:0] trace_insn,
+  output trace_trap,
+  output [3:0] trace_cause,
+  output [DATA_WIDTH-1:0] trace_tval,
+  output [4:0] trace_rd,
+  output [DATA_WIDTH-1:0] trace_rd_data,
+  output trace_load,
+  output trace_store,
+  output [DATA_WIDTH-1:0] trace_addr,
+  output [DATA_WIDTH/8-1:0] trace_mask,
+  output [DATA_WIDTH-1:0] trace_store_data
 );
 
   // Parameter values the core cannot honour stop the build. Verilog-2005 has no
@@ -222,7 +239,8 @@ module riscv_module #(
     .EN_M          (EN_M),
     .EN_A          (EN_A),
     .EN_S          (EN_S),
-    .EN_U          (EN_U)
+    .EN_U          (EN_U),
+    .EN_TRACE      (EN_TRACE)
   ) datapath_01 (
     .clk           (clk),
     .reset         (reset),
@@ -282,7 +300,22 @@ module riscv_module #(
     .imem_addr     (imem_addr),
     .aluresulte    (aluresulte),
     .storedatae    (storedatae),
-    .wmaske        (wmaske)
+    .wmaske        (wmaske),
+    .memreadm      (memreadm),
+    .memwritem     (memwritem),
+    .trace_valid    (trace_valid),
+    .trace_pc       (trace_pc),
+    .trace_insn     (trace_insn),
+    .trace_trap     (trace_trap),
+    .trace_cause    (trace_cause),
+    .trace_tval     (trace_tval),
+    .trace_rd       (trace_rd),
+    .trace_rd_data  (trace_rd_data),
+    .trace_load     (trace_load),
+    .trace_store    (trace_store),
+    .trace_addr     (trace_addr),
+    .trace_mask     (trace_mask),
+    .trace_store_data (trace_store_data)
   );
 
 endmodule

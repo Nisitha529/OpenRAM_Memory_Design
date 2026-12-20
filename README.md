@@ -150,7 +150,7 @@ Notes:
 
 Tools: OpenRAM (Nix install in `~/OpenRAM`), OpenCache (`~/OpenCache`, system
 `python3` with Amaranth), Icarus Verilog, Verilator 5 (optional, for speed),
-`riscv64-unknown-elf-gcc`.
+`riscv64-unknown-elf-gcc`. Optional: Spike, the reference RISC-V simulator.
 
 ```bash
 # 1. Cache controller RTL + SRAM configs (seconds)
@@ -165,6 +165,8 @@ for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
 #    or one run:  sim/run.sh cached test_mem   /   sim/run.sh ideal test_core
 #    only the official tests (seconds):  sim/run.sh official
 #    only the core's parameters (seconds):  sim/run.sh params
+#    every instruction compared with Spike (seconds):  sim/run.sh spike
+#    (once, a few minutes: sim/build_spike.sh builds Spike in /data/spike)
 #    everything in Verilator:  SIM=verilator sim/run.sh all
 ```
 
@@ -180,8 +182,10 @@ Verilator (Icarus if Verilator 5 is not installed).
 
 | `sim/run.sh all` takes about | Default | `SIM=verilator` |
 |---|---|---|
-| Default OpenRAM models (they print every access) | 87 s | 24 s |
-| `SRAM_TECH=ff`, the memories used on the chip | 34 s | 8 s |
+| Default OpenRAM models (they print every access) | 100 s | 36 s |
+| `SRAM_TECH=ff`, the memories used on the chip | 45 s | 22 s |
+
+This includes the comparison with Spike; without Spike installed, that part is skipped.
 
 `sim/run.sh all` ends with one verdict line, and its exit code is 0 only if everything passed.
 
@@ -200,8 +204,8 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `test_mem` (4 KB traffic, L1/L2 conflicts) | PASS, 116848 cycles | PASS, 121698 cycles |
 | `test_bytes` (`lb lh lbu lhu sb sh`: every offset, forwarding, partial-line misses and evictions, 3 KB byte and half-word loops) | PASS, 104681 cycles | PASS, 108322 cycles |
 | `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37043 cycles | PASS, 38312 cycles |
-| `test_csr` (`mhartid`, a CSR read right after it is written, `cycle` ranges and a write to `mcycle`, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide) | PASS, 265 cycles | PASS, 526 cycles |
-| `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1529 cycles | PASS, 2347 cycles |
+| `test_csr` (`mhartid`, a CSR read right after it is written, `cycle` ranges and a write to `mcycle`, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide) | PASS, 265 cycles | PASS, 517 cycles |
+| `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1532 cycles | PASS, 2348 cycles |
 | `test_params` (a core with `RESET_PC` 0x100, `MTVEC_RESET` 0x200, `HART_ID` 3 and no M extension: start address, first trap without writing `mtvec`, `misa`, all 8 M instructions illegal) | PASS, 314 cycles | PASS, 556 cycles |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):
@@ -221,6 +225,18 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
   by catching the trap, and ends each test with `ecall`.
 
 `tb_divider` checks the divider alone: 6,000 random divides, with thousands of others dropped halfway.
+
+**Compared with Spike** (`sim/run.sh spike`). Spike is the reference simulator of RISC-V International. Our six programs
+for the core and all 77 official tests run on both, and `sim/compare_trace.py` checks every instruction: PC, register
+write, memory access and trap (cause, PC, `mtval`). Each program runs with perfect memory, with random stalls and on the
+real caches: about 577,000 instructions in total. The only differences are the expected ones: `fence_i` on the real
+caches, where the core runs the old instruction, and `breakpoint`, which needs debug triggers.
+
+- Values the specification leaves open are followed and left out: the cycle counter (Spike has no pipeline), the maker's
+  ID registers, and `mtval` after `ebreak`.
+- A test that fails on the core because a feature is missing must fail in the same way on Spike, so `rv32ua` and
+  `ma_data` count here as well.
+- `test_matmul` is left out: Spike has no accelerator.
 
 `tb_params` checks `csr.v` and the list of legal instructions at 32 and at 64 bits: all 4,096 CSR addresses, the
 writable bits, traps, counters, and every combination of the extension flags. `sim/run.sh params` runs it with
@@ -570,6 +586,7 @@ failure report because every immediate is decoded wrongly)
 | `HART_ID` | 0 | Value of `mhartid` |
 | `EN_M` | 1 | Multiply and divide. With 0 the unit is left out and its instructions are illegal |
 | `EN_A`, `EN_S`, `EN_U` | 0 | Atomics, supervisor mode, user mode: not built yet, so 1 stops the build |
+| `EN_TRACE` | 0 | Trace port, for checking the core in simulation (below) |
 | `DATA_WIDTH` | 32 | Register and address width. Only 32 builds |
 
 - `riscv_soc` passes them on, except `DATA_WIDTH`: its caches are 32 bits wide.
@@ -627,4 +644,15 @@ failure report because every immediate is decoded wrongly)
   real meaning with the L1I flush, milestone 2).
 - Not yet: interrupts, atomics, user and supervisor modes, virtual memory
   (docs/ROADMAP.md).
+
+**Trace port** (`EN_TRACE = 1`), `trace.v`
+- One record on `trace_*` for every instruction that finishes or traps, in program
+  order: PC, instruction, register write, memory access, and cause and `mtval` of a
+  trap. Dropped instructions give no record.
+- A record appears in writeback, where load and multiply results are known, for
+  exactly one cycle, also when a cache freezes the pipeline.
+- It only watches. A formal proof shows that the core behaves exactly as it did
+  before the port was added, with `EN_TRACE` off and on. It needs 140 flip-flops,
+  so it is off by default, and the chip does not contain it.
+- `tb_soc` writes the records to a file in the format of Spike's logs (`+trace=`).
 
