@@ -12,6 +12,10 @@ module c_iex_im(
   input       [3:0] causee,
   input             mrete,
   input             csrwe,    // it writes a CSR at commit
+  input             amoe,     // A extension: amo*.w, lr.w, sc.w (atomic.v)
+  input             lre,
+  input             sce,
+  input       [4:0] funct5e,  // which amo
   output reg        regwritem,
   output reg        memwritem,
   output reg  [1:0] resultsrcm,
@@ -20,7 +24,11 @@ module c_iex_im(
   output reg        excm,
   output reg  [3:0] causem,
   output reg        mretm,
-  output reg        csrwm
+  output reg        csrwm,
+  output reg        amom,
+  output reg        lrm,
+  output reg        scm,
+  output reg  [4:0] funct5m
 );
 
   always @(posedge clk or posedge reset) begin
@@ -34,6 +42,10 @@ module c_iex_im(
       causem      <= 0;
       mretm       <= 0;
       csrwm       <= 0;
+      amom        <= 0;
+      lrm         <= 0;
+      scm         <= 0;
+      funct5m     <= 0;
     end
     else if (enable && clear) begin
       regwritem   <= 0;
@@ -45,6 +57,10 @@ module c_iex_im(
       causem      <= 0;
       mretm       <= 0;
       csrwm       <= 0;
+      amom        <= 0;
+      lrm         <= 0;
+      scm         <= 0;
+      funct5m     <= 0;
     end
     else if (enable) begin
       regwritem   <= regwritee;
@@ -56,6 +72,10 @@ module c_iex_im(
       causem      <= causee;
       mretm       <= mrete;
       csrwm       <= csrwe;
+      amom        <= amoe;
+      lrm         <= lre;
+      scm         <= sce;
+      funct5m     <= funct5e;
     end
   end
 

@@ -164,7 +164,7 @@ module tb_params #(parameter W = 32);
     writable("mtval",    12'h343, ONES, ZERO);
     writable("mip",      12'h344, ZERO, ZERO);
     big = {{(W-1){1'b0}}, 1'b1} << ((W == 32) ? W-2 : W-1);       // MXL: 1 (32 bits) or 2 (64)
-    writable("misa",     12'h301, big | 'h1100, big | 'h1100);
+    writable("misa",     12'h301, big | 'h1101, big | 'h1101);     // RV32IMA by default
 
     // a trap and mret, all address bits in use
     write(12'h300, 'h8);                                          // MIE = 1

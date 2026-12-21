@@ -1,6 +1,6 @@
 # RISC-V Core Roadmap
 
-**Updated:** 2026-12-20
+**Updated:** 2026-12-21
 **Part of:** [ROADMAP.md](ROADMAP.md), which shows how the core fits with the other domains
 **Requirement IDs** (such as TRAP-1) come from `riscv_core_requirements.md`, kept in `MOODLE/Linux_kernel_development/`
 
@@ -21,13 +21,13 @@ The core used to have one job: start the matmul accelerator and wait. Now it has
 
 | Area | Today | Linux needs |
 |---|---|---|
-| Instructions | RV32IM, with byte and half-word accesses | Atomics, `fence.i`, and the system instructions |
+| Instructions | RV32IMA, with byte and half-word accesses | `fence.i`, and the system instructions |
 | Control registers | The machine-mode set, the counters and the core ID | The supervisor and user sets as well |
 | Traps | Precise, in machine mode | Delegation to supervisor mode |
 | Interrupts | None | Timer, software and external |
 | Privilege | One mode | Machine, supervisor and user |
 | Virtual memory | None | Sv32 |
-| Official tests, real caches | 41 of 43 `rv32ui`, 8 of 8 `rv32um`, 0 of 10 `rv32ua`, 14 of 16 `rv32mi` | All except `ma_data`, `breakpoint` and `pmpaddr`, plus `rv32si` |
+| Official tests, real caches | 41 of 43 `rv32ui`, 8 of 8 `rv32um`, 10 of 10 `rv32ua`, 14 of 16 `rv32mi` | All except `ma_data`, `breakpoint` and `pmpaddr`, plus `rv32si` |
 
 ---
 
@@ -71,12 +71,12 @@ the two failures are `breakpoint` and `pmpaddr`, as planned.
 - Choices made while building: `mtvec` has direct mode only; `mstatus.MPP` always reads machine mode until user mode
   exists (step 4); `ebreak` leaves `mtval` at 0; `wfi`, `fence` and `fence.i` act as no-ops for now.
 - **Parameters (2026-12-19):** the trap logic follows `DATA_WIDTH`, and the core has `RESET_PC`, `MTVEC_RESET` and one
-  flag per extension. When atomics, supervisor mode or user mode are built, set the flag's default to 1 and remove its
+  flag per extension. When supervisor mode or user mode are built, set the flag's default to 1 and remove its
   check in `riscv_module.v`: `misa` and the list of legal instructions are already prepared. The full core still builds
   only at 32 bits. The default core is proven identical to the one before this change.
 - **Trace port and Spike (2026-12-20):** the core matches Spike on every instruction of our programs and the official
-  tests, except where a feature is known to be missing. A one-off run of 5,500 random programs (17 million
-  instructions, 769,000 traps) found no difference either; its generator is not in the repo.
+  tests, except where a feature is known to be missing. 5,500 random programs (17 million instructions, 769,000
+  traps) showed no difference either.
 - **Control registers:** reading all 4,096 addresses on both shows that the core lacks only registers the requirements
   call optional (`mstatush`, `mcountinhibit`, `mhpm*`, the debug triggers), and `time`, which comes with milestone 4.
   They trap, as TRAP-2 asks.
@@ -85,8 +85,14 @@ This completes milestone 1.
 
 ### Step 3: atomics, interrupts and `fence.i` (milestone 2)
 
-- **Atomics:** `lr.w` remembers an address, and `sc.w` stores only if nothing has disturbed it. The nine `amo`
-  instructions read, change and write a word in one step, holding the memory stage for a few extra cycles.
+- **Atomics: done (2026-12-21).** `lr.w` remembers an address, and `sc.w` stores only if nothing has disturbed it. The
+  nine `amo` instructions read, change and write a word in one step, holding the memory stage for two extra cycles.
+  - All of `rv32ua` passes on the real caches, and 1,500 random programs with atomics (17 million
+    instructions) match Spike.
+  - Choices: the reservation covers one word; every `sc.w` clears it (ISA-4), and so does every trap, so that an `sc.w`
+    never uses a reservation from before a task switch. Spike makes the same choices.
+  - A core with `EN_A = 0` is proven identical to the one before atomics.
+  - Open for milestone 9: the accelerator's DMA is not locked out during an atomic.
 - **Interrupts:** three inputs (timer, software, external), taken between two instructions.
 - **`fence.i`:** empties the L1I and fetches again. With the write-through L1D, nothing else needs flushing.
 - **Requirements:** ISA-4, ISA-5, TRAP-6.

@@ -11,6 +11,10 @@ module c_id_iex(
   input              mretd,      // mret
   input              csrd,       // CSR instruction
   input              csrwrd,     // ... that writes its CSR
+  input              amod,       // A extension: amo*.w, lr.w, sc.w (atomic.v)
+  input              lrd,
+  input              scd,
+  input       [4:0]  funct5d,    // which amo
   input       [2:0]  funct3d,    // branch type in decode
   input              regwrited,
   input              memwrited,
@@ -36,6 +40,10 @@ module c_id_iex(
   output reg         mrete,
   output reg         csre,
   output reg         csrwre,
+  output reg         amoe,
+  output reg         lre,
+  output reg         sce,
+  output reg  [4:0]  funct5e,
   output reg  [2:0]  funct3e     // branch type in execute
 );
 
@@ -57,6 +65,10 @@ module c_id_iex(
       mrete        <= 0;
       csre         <= 0;
       csrwre       <= 0;
+      amoe         <= 0;
+      lre          <= 0;
+      sce          <= 0;
+      funct5e      <= 0;
       funct3e      <= 0;
     end
     else if (enable && clear) begin
@@ -76,6 +88,10 @@ module c_id_iex(
       mrete        <= 0;
       csre         <= 0;
       csrwre       <= 0;
+      amoe         <= 0;
+      lre          <= 0;
+      sce          <= 0;
+      funct5e      <= 0;
       funct3e      <= 0;
     end
     else if (enable) begin
@@ -95,6 +111,10 @@ module c_id_iex(
       mrete        <= mretd;
       csre         <= csrd;
       csrwre       <= csrwrd;
+      amoe         <= amod;
+      lre          <= lrd;
+      sce          <= scd;
+      funct5e      <= funct5d;
       funct3e      <= funct3d;
     end
   end

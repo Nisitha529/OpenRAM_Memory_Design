@@ -12,6 +12,8 @@
 #   sim/run.sh spike [name]     run programs on the core and on the Spike simulator, and compare every
 #                               instruction: all, one program (test_trap), one suite (rv32mi) or one test
 #                               (rv32mi/csr). Needs Spike: sim/build_spike.sh builds it
+#   sim/run.sh random [n] [s]   n random programs from seed s, compared with Spike in the same way
+#                               (default 200 from seed 1)
 #   sim/run.sh all              all of the above except the array and accelerator unit tests: every
 #                               program in both modes + register compare, then test_matmul
 #                               (accelerator) on the cached SoC and the official tests
@@ -24,11 +26,12 @@
 #     for the short programs, Verilator for test_matmul (see pick_sim below)
 #   STALL=<percent> random pipeline stalls for ideal (default 0)
 #   PARAMS="NAME=value ..." core parameters for ideal and cached, in decimal: HART_ID, RESET_PC,
-#     MTVEC_RESET, EN_M, EN_TRACE (see rtl/core/riscv_module.v). The programs expect the defaults.
+#     MTVEC_RESET, EN_M, EN_A, EN_TRACE (see rtl/core/riscv_module.v). The programs expect the defaults.
 #   SPIKE=<file> the Spike program (default /data/spike/install/bin/spike)
 #   MAX_CYCLES=<n> simulation timeout (default 500000)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
-# <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap).
+# <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap,
+# test_atomic).
 set -e
 cd "$(dirname "$0")"
 ROOT=..
@@ -196,8 +199,19 @@ run_official() {  # [suite | suite/test] ...
 # a mode in known_failures.
 SPIKE=${SPIKE:-/data/spike/install/bin/spike}
 have_spike() { [ -x "$SPIKE" ]; }
+# The same machine as our core: the same extensions, machine mode only, 256 KB at address 0
+# (without the device tree there is no boot ROM in it), no memory protection, no triggers
+SPIKE_OPTIONS="--isa=rv32ima_zicsr_zifencei_zicntr --priv=m --pmpregions=0 --triggers=0 \
+  --disable-dtb --no-dm --wfi-as-nop -m0x0:0x40000 -l --log-commits"
+export SPIKE SPIKE_OPTIONS
 
-spike_one() {  # name elf hex (runs in $BUILD; tb_ideal, tb_cached, SPIKE are exported)
+build_trace_tb() {  # sim: testbenches with the trace port on, in tb_ideal and tb_cached
+  PARAMS=EN_TRACE=1 TAG=_trace build_tb ideal $1;  tb_ideal=$TB
+  PARAMS=EN_TRACE=1 TAG=_trace build_tb cached $1; tb_cached=$TB
+  export tb_ideal tb_cached
+}
+
+spike_one() {  # name elf hex (runs in $BUILD)
   out=spike/$(echo $1 | tr / -)
   for how in memory stalls caches; do
     case $how in
@@ -210,20 +224,20 @@ spike_one() {  # name elf hex (runs in $BUILD; tb_ideal, tb_cached, SPIKE are ex
   # The program ends Spike by writing tohost. The limit only matters if it never does:
   # Spike counts it in blocks of 5000 instructions, and a trap or a wfi uses up its block.
   limit=$(awk '/exception|\(0x10500073\)/ {t++} END {print NR + 5000 * (t + 4)}' $out.memory.trace)
-  timeout 120 "$SPIKE" --isa=rv32im_zicsr_zifencei_zicntr --priv=m --pmpregions=0 --triggers=0 \
-    --disable-dtb --no-dm --wfi-as-nop -m0x0:0x40000 --instructions=$limit \
-    -l --log-commits --log=$out.spike $2 > $out.spike.out 2>&1 || true
+  timeout 120 "$SPIKE" $SPIKE_OPTIONS --instructions=$limit --log=$out.spike $2 > $out.spike.out 2>&1 || true
   for how in memory stalls caches; do
     if python3 ../compare_trace.py $1 $out.$how.trace $out.spike > $out.$how.cmp 2>&1; then rm -f $out.$how.trace; fi
   done
   grep -q DIFFERENT $out.*.cmp || rm -f $out.spike       # these get large
 }
 
+need_spike() { have_spike || { echo "$1: $SPIKE not found; sim/build_spike.sh builds it"; return 1; }; }
+
 run_spike() {  # [program | suite | suite/test] ...
-  have_spike || { echo "SPIKE   : $SPIKE not found; sim/build_spike.sh builds it"; return 1; }
+  need_spike "SPIKE   " || return 1
   T=riscv-tests; sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
   list=""
-  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap rv32ui rv32um rv32ua rv32mi}; do
+  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic rv32ui rv32um rv32ua rv32mi}; do
     if [ -f $ROOT/sw/$arg.S ]; then build_prog $arg; list="$list $arg"
     elif [ -d $T/isa/${arg%%/*} ]; then
       make -s -j "$(nproc)" -C $T SUITES="${arg%%/*}" >/dev/null
@@ -233,10 +247,9 @@ run_spike() {  # [program | suite | suite/test] ...
       esac
     else echo "no such program or suite: $arg"; return 1; fi
   done
-  PARAMS=EN_TRACE=1 TAG=_trace build_tb ideal $sim;  tb_ideal=$TB
-  PARAMS=EN_TRACE=1 TAG=_trace build_tb cached $sim; tb_cached=$TB
+  build_trace_tb $sim
   rm -rf $BUILD/spike; mkdir -p $BUILD/spike
-  export tb_ideal tb_cached SPIKE; export -f spike_one
+  export -f spike_one
   for t in $list; do
     case $t in
       */*) f=riscv-tests/$(echo $t | tr / -) ;;
@@ -274,6 +287,12 @@ run_spike() {  # [program | suite | suite/test] ...
   echo "SPIKE   : PASS"
 }
 
+run_random() {  # [count] [first seed]
+  need_spike "RANDOM  " || return 1
+  build_trace_tb ${SIM:-$(have_verilator && echo verilator || echo icarus)}
+  (cd $BUILD && python3 ../random_test.py "$@")
+}
+
 run_gl() {  # mode prog
   mode=$1; prog=$2
   nl=${NETLIST:-$(latest_netlist)}
@@ -305,7 +324,7 @@ run_params() {
   done
   # 2. a program that expects other values than the defaults (RESET_PC 0x100, MTVEC_RESET 0x200)
   for mode in ideal cached; do
-    PARAMS="RESET_PC=256 MTVEC_RESET=512 HART_ID=3 EN_M=0" run_prog $mode test_params \
+    PARAMS="RESET_PC=256 MTVEC_RESET=512 HART_ID=3 EN_M=0 EN_A=0" run_prog $mode test_params \
       || bad_params="$bad_params test_params($mode)"
   done
   # 3. values the core cannot honour must stop the build with their own message
@@ -320,7 +339,6 @@ run_params() {
     fi
   done <<EOF
 DATA_WIDTH=64 DATA_WIDTH_must_be_32
-EN_A=1 EN_A_atomics_are_not_built_yet
 EN_S=1 EN_S_supervisor_mode_is_not_built_yet
 EN_U=1 EN_U_user_mode_is_not_built_yet
 RESET_PC=258 RESET_PC_must_be_a_multiple_of_4
@@ -361,6 +379,7 @@ case "$1" in
   params)  run_params ;;
   official) shift; run_official "$@" ;;
   spike)  shift; run_spike "$@" ;;
+  random) shift; run_random "$@" ;;
   ideal)  run_prog ideal  "${2:-test_core}" ;;
   cached) run_prog cached "${2:-test_core}" ;;
   all)
@@ -368,7 +387,7 @@ case "$1" in
     run_l1d     || bad="$bad l1d"
     run_divider || bad="$bad divider"
     run_params  || bad="$bad params"
-    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap; do
+    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic; do
       run_prog ideal  $p || bad="$bad $p(ideal)"
       run_prog cached $p || bad="$bad $p(cached)"
       if diff -q $BUILD/${p}_ideal.regs $BUILD/${p}_cached.regs >/dev/null; then
@@ -381,7 +400,9 @@ case "$1" in
     # accelerator (DMA) vs software: cached SoC only, about 850k cycles
     MAX_CYCLES=3000000 run_prog cached test_matmul || bad="$bad test_matmul"
     run_official || bad="$bad official"
-    if have_spike; then run_spike || bad="$bad spike"
+    if have_spike; then
+      run_spike      || bad="$bad spike"
+      run_random 200 || bad="$bad random"
     else echo "SPIKE   : skipped, $SPIKE not found (sim/build_spike.sh builds it)"; fi
     echo "============================================================"
     if [ -n "$bad" ]; then echo "ALL     : FAILED:$bad"; exit 1; fi

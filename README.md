@@ -47,7 +47,7 @@ This project builds a minimal understanding of that full picture.
 - Simulating the generated SRAM with a simple SPICE testbench.
 - Designing or obtaining a basic cache controller RTL and simulating it with the generated SRAM model.
 
-- Integrating a 5-stage RV32IM pipelined core with a two-level cache hierarchy
+- Integrating a 5-stage RV32IMA pipelined core with a two-level cache hierarchy
   (L1I + L1D + unified L2) built from OpenCache RTL and OpenRAM macros.
 
 - RTL-to-GDS implementation of the RISC-V core in sky130 with OpenLane 2, and of the
@@ -128,7 +128,7 @@ Notes:
 |---|---|
 | `basic_config.py`, `runs/` | Single-SRAM experiment (32×256) |
 | `verify/` | Testbench + DRC script for the first 16×2 SRAM |
-| `rtl/core/` | RV32IM 5-stage pipeline (imported from `riscv_pipelined_implt`, see below) |
+| `rtl/core/` | RV32IMA 5-stage pipeline (imported from `riscv_pipelined_implt`, see below) |
 | `rtl/mem/` | `l2_arbiter.v`, `ff_ram_1r1w.v` (flip-flop RAM), `l2_use_array.v` (LRU bits) |
 | `rtl/mem_ff/` | Flip-flop versions of the cache arrays for the sky130 chip |
 | `rtl/soc/` | `riscv_soc.v`: core + L1I + L1D + arbiter + L2 |
@@ -139,7 +139,7 @@ Notes:
 | `cache/sram_overrides/<tech>/` | Per-macro OpenRAM options (layout fixes) |
 | `cache/sram_sky130/` | OpenRAM sky130 builds (not used on the chip, see below) |
 | `cache/lvs_check.py` | LVS verdict from a netgen report (OpenRAM's rules) |
-| `sw/` | Self-checking RV32IM test programs + linker script + Makefile |
+| `sw/` | Self-checking RV32IMA test programs + linker script + Makefile |
 | `sim/` | Testbenches, DRAM model, `run.sh`, and the official RISC-V tests (`sim/riscv-tests/`) |
 | `asic/riscv_core/` | OpenLane config, RTL sync script, release LEF / netlist / metrics |
 | `asic/riscv_soc/`, `asic/systolic_array/` | OpenLane configs and RTL sync scripts |
@@ -166,13 +166,14 @@ for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
 #    only the official tests (seconds):  sim/run.sh official
 #    only the core's parameters (seconds):  sim/run.sh params
 #    every instruction compared with Spike (seconds):  sim/run.sh spike
+#    random programs compared with Spike (seconds):  sim/run.sh random
 #    (once, a few minutes: sim/build_spike.sh builds Spike in /data/spike)
 #    everything in Verilator:  SIM=verilator sim/run.sh all
 ```
 
 **Two simulators, one testbench.** `SIM=icarus` or `SIM=verilator` picks one for `ideal`,
 `cached` and `all`. Both run `sim/tb_soc.v` and give the same output and cycle counts on
-all eight programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
+all nine programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
 Verilator (Icarus if Verilator 5 is not installed).
 
 | | Icarus | Verilator |
@@ -182,10 +183,10 @@ Verilator (Icarus if Verilator 5 is not installed).
 
 | `sim/run.sh all` takes about | Default | `SIM=verilator` |
 |---|---|---|
-| Default OpenRAM models (they print every access) | 100 s | 36 s |
-| `SRAM_TECH=ff`, the memories used on the chip | 45 s | 22 s |
+| Default OpenRAM models (they print every access) | 140 s | 60 s |
+| `SRAM_TECH=ff`, the memories used on the chip | 55 s | 30 s |
 
-This includes the comparison with Spike; without Spike installed, that part is skipped.
+This includes the comparison with Spike and 200 random programs; without Spike installed, that part is skipped.
 
 `sim/run.sh all` ends with one verdict line, and its exit code is 0 only if everything passed.
 
@@ -206,7 +207,8 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37043 cycles | PASS, 38312 cycles |
 | `test_csr` (`mhartid`, a CSR read right after it is written, `cycle` ranges and a write to `mcycle`, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide) | PASS, 265 cycles | PASS, 517 cycles |
 | `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1532 cycles | PASS, 2348 cycles |
-| `test_params` (a core with `RESET_PC` 0x100, `MTVEC_RESET` 0x200, `HART_ID` 3 and no M extension: start address, first trap without writing `mtvec`, `misa`, all 8 M instructions illegal) | PASS, 314 cycles | PASS, 556 cycles |
+| `test_atomic` (all 9 `amo*.w` on operands where signed, unsigned and overflow differ; results, addresses and operands forwarded; 16 lines that collide in the caches; `lr.w`/`sc.w` with and without a reservation, across stores and traps; misaligned atomics; atomics behind a trap) | PASS, 3536 cycles | PASS, 5050 cycles |
+| `test_params` (a core with `RESET_PC` 0x100, `MTVEC_RESET` 0x200, `HART_ID` 3 and neither M nor A extension: start address, first trap without writing `mtvec`, `misa`, the missing instructions are illegal) | PASS, 444 cycles | PASS, 764 cycles |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):
 
@@ -214,29 +216,33 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 |---|---|---|---|
 | `rv32ui` (base instructions) | 42 of 43 | 42 of 43 | 41 of 43 |
 | `rv32um` (multiply and divide) | 8 of 8 | 8 of 8 | 8 of 8 |
-| `rv32ua` (atomics) | 0 of 10 | 0 of 10 | 0 of 10 |
+| `rv32ua` (atomics) | 10 of 10 | 10 of 10 | 10 of 10 |
 | `rv32mi` (machine mode: traps and control registers) | 14 of 16 | 14 of 16 | 14 of 16 |
 
 - `ma_data` needs misaligned accesses in hardware. The core traps on them instead, and Linux handles the trap.
 - `fence_i` needs a way to empty the L1 instruction cache.
-- The core has no atomic instructions yet.
 - `breakpoint` and `pmpaddr` test optional features the core leaves out: debug triggers and memory protection.
 - The tests use their own start-up code (`env/p`), which needs traps: it skips the control registers the core lacks
   by catching the trap, and ends each test with `ecall`.
 
 `tb_divider` checks the divider alone: 6,000 random divides, with thousands of others dropped halfway.
 
-**Compared with Spike** (`sim/run.sh spike`). Spike is the reference simulator of RISC-V International. Our six programs
+**Compared with Spike** (`sim/run.sh spike`). Spike is the reference simulator of RISC-V International. Our seven programs
 for the core and all 77 official tests run on both, and `sim/compare_trace.py` checks every instruction: PC, register
 write, memory access and trap (cause, PC, `mtval`). Each program runs with perfect memory, with random stalls and on the
-real caches: about 577,000 instructions in total. The only differences are the expected ones: `fence_i` on the real
+real caches: about 602,000 instructions in total. The only differences are the expected ones: `fence_i` on the real
 caches, where the core runs the old instruction, and `breakpoint`, which needs debug triggers.
 
 - Values the specification leaves open are followed and left out: the cycle counter (Spike has no pipeline), the maker's
   ID registers, and `mtval` after `ebreak`.
-- A test that fails on the core because a feature is missing must fail in the same way on Spike, so `rv32ua` and
-  `ma_data` count here as well.
+- A test that fails on the core because a feature is missing must fail in the same way on Spike, so `ma_data` counts
+  here as well.
 - `test_matmul` is left out: Spike has no accelerator.
+
+**Random programs** (`sim/run.sh random [count] [first seed]`, `sim/random_test.py`) are compared in the same way. They mix
+arithmetic, all kinds of memory accesses, atomics, branches, traps, CSRs and illegal instructions, and read back all their
+data at the end, so that a wrong store anywhere shows up. The seed fixes the program, so every failure can be repeated.
+`sim/run.sh all` includes 200 of them.
 
 `tb_params` checks `csr.v` and the list of legal instructions at 32 and at 64 bits: all 4,096 CSR addresses, the
 writable bits, traps, counters, and every combination of the extension flags. `sim/run.sh params` runs it with
@@ -575,7 +581,22 @@ failure report because every immediate is decoded wrongly)
   wires): 52,000 µm² for the unit, multiply path 25.9 ns and divide step 20.4 ns
   of the 35 ns clock. Yosys' Booth mapping would save 21 % area but lengthens the
   multiply to 31 ns.
-- Test programs are assembled with `-march=rv32im`.
+- Test programs are assembled with `-march=rv32ima`.
+
+**A extension** (`lr.w sc.w amoswap.w amoadd.w amoxor.w amoand.w amoor.w amomin.w amomax.w amominu.w amomaxu.w`), `atomic.v`
+- The unit sits between the memory stage and the caches. While an atomic needs another
+  step, the whole pipeline is held, as if a cache had frozen it.
+- `amo*.w` reads the word, computes the new value from registers in the next cycle, and
+  writes it: two cycles more than a load. The path from the cache through the ALU and
+  back into the cache is therefore split by a register.
+- `lr.w` is a load that remembers its address (one word). `sc.w` is decided in the memory
+  stage, when everything older is finished; it takes one extra cycle if it stores.
+  Every `sc.w` and every trap clears the reservation.
+- Nothing can come between the read and the write: the memory stage is the commit
+  point, so traps come before or after an atomic. The accelerator's DMA is not locked
+  out, so software must not use atomics on its buffers.
+- A misaligned `lr.w` traps like a load (cause 4), the others like a store (cause 6).
+- Synthesis sketch (sky130 ss corner, no wires): 6,700 µm², 4 % of the core.
 
 **Parameters** of `riscv_module` (the defaults give the core of the chip)
 
@@ -585,7 +606,8 @@ failure report because every immediate is decoded wrongly)
 | `MTVEC_RESET` | 0 | Trap handler address until software writes `mtvec` |
 | `HART_ID` | 0 | Value of `mhartid` |
 | `EN_M` | 1 | Multiply and divide. With 0 the unit is left out and its instructions are illegal |
-| `EN_A`, `EN_S`, `EN_U` | 0 | Atomics, supervisor mode, user mode: not built yet, so 1 stops the build |
+| `EN_A` | 1 | Atomics; 0 leaves them out in the same way |
+| `EN_S`, `EN_U` | 0 | Supervisor mode, user mode: not built yet, so 1 stops the build |
 | `EN_TRACE` | 0 | Trace port, for checking the core in simulation (below) |
 | `DATA_WIDTH` | 32 | Register and address width. Only 32 builds |
 
@@ -602,7 +624,7 @@ failure report because every immediate is decoded wrongly)
 
 **Control registers**, `csr.v`
 - Machine mode: `mstatus` (MIE, MPIE; MPP always reads machine), `misa` (from the
-  parameters; RV32IM by default),
+  parameters; RV32IMA by default),
   `mie`, `mip` (reads 0 until interrupts exist), `mtvec` (direct mode only),
   `mscratch`, `mepc`, `mcause`, `mtval`; `mvendorid`, `marchid`, `mimpid`,
   `mconfigptr` read 0, `mhartid` = the `HART_ID` parameter.
@@ -639,10 +661,10 @@ failure report because every immediate is decoded wrongly)
   nothing.
 - `mret`, and every CSR write, also redirect at the commit point: the instructions
   behind them are fetched again, so they see the new value.
-- The decoder reports every encoding outside RV32IM + Zicsr + `fence` / `fence.i`
+- The decoder reports every encoding outside RV32IMA + Zicsr + `fence` / `fence.i`
   as illegal. `wfi`, `fence` and `fence.i` act as no-ops for now (`fence.i` gets its
   real meaning with the L1I flush, milestone 2).
-- Not yet: interrupts, atomics, user and supervisor modes, virtual memory
+- Not yet: interrupts, user and supervisor modes, virtual memory
   (docs/ROADMAP.md).
 
 **Trace port** (`EN_TRACE = 1`), `trace.v`

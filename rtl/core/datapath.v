@@ -4,7 +4,7 @@ module datapath #(
   parameter [DATA_WIDTH-1:0] RESET_PC    = {DATA_WIDTH{1'b0}},  // first instruction
   parameter [DATA_WIDTH-1:0] MTVEC_RESET = {DATA_WIDTH{1'b0}},  // trap handler until software sets one
   parameter EN_M = 1,          // multiply and divide
-  parameter EN_A = 0,          // atomics
+  parameter EN_A = 1,          // atomics
   parameter EN_S = 0,          // supervisor mode
   parameter EN_U = 0,          // user mode
   parameter EN_TRACE = 0       // trace port (trace.v)
@@ -64,14 +64,15 @@ module datapath #(
   input             stallf,
   input             flushd,
   input             flushe,
-  input             freeze,       // CACHE: hold all pipeline registers
+  input             freeze,       // CACHE, atomics: hold all pipeline registers
   output     [DATA_WIDTH-1:0] imem_addr,    // CACHE: fetch address for the next cycle
   output     [DATA_WIDTH-1:0] aluresulte,   // CACHE: data address for the next cycle
   output     [DATA_WIDTH-1:0] storedatae,   // CACHE: store data for the next cycle (byte lanes)
   output     [DATA_WIDTH/8-1:0] wmaske,       // CACHE: store byte mask for the next cycle
   // trace port (trace.v); all zero without EN_TRACE
-  input             memreadm,
+  input             memreadm,     // it reads memory (an amo*.w reads and writes)
   input             memwritem,
+  input      [DATA_WIDTH-1:0] storedatam,   // what is written (atomic.v computes it for amo*.w)
   output trace_valid,
   output [DATA_WIDTH-1:0] trace_pc,
   output [31:0] trace_insn,
@@ -429,7 +430,7 @@ module datapath #(
       .tvalm       (xdatam),
       .memreadm    (memreadm),
       .memwritem   (memwritem),
-      .writedatam  (writedatam),
+      .writedatam  (storedatam),
       .wmaskm      (wmaskm),
       .pcplus4w    (pcplus4w),
       .aluresultw  (aluresultw),
@@ -451,7 +452,7 @@ module datapath #(
       .store_data  (trace_store_data)
     );
   end else begin : g_no_trace
-    wire unused_bits = &{1'b0, memreadm, memwritem};
+    wire unused_bits = &{1'b0, memreadm, memwritem, storedatam};
     assign trace_valid      = 1'b0;
     assign trace_pc         = {DATA_WIDTH{1'b0}};
     assign trace_insn       = 32'd0;

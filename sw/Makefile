@@ -1,8 +1,8 @@
-# Build the RV32I test programs into $readmemh images (one 32-bit word per line)
+# Build the test programs into $readmemh images (one 32-bit word per line)
 PREFIX ?= riscv64-unknown-elf-
-AS_FLAGS = -march=rv32im -mabi=ilp32 -nostdlib -nostartfiles -T link.ld
+AS_FLAGS = -march=rv32ima -mabi=ilp32 -nostdlib -nostartfiles -T link.ld
 
-TESTS = test_core test_mem test_bytes test_muldiv test_csr test_trap test_params test_matmul
+TESTS = test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_params test_matmul
 
 all: $(TESTS:%=%.hex)
 

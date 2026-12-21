@@ -14,7 +14,7 @@
 //   address   name                 contents
 //   0x300     mstatus              MIE (bit 3), MPIE (bit 7); MPP (12:11) reads 11, the only mode
 //   0x301     misa                 register width (top two bits) and extensions, from the
-//                                  parameters (RV32IM = 0x40001100); writes are ignored
+//                                  parameters (RV32IMA = 0x40001101); writes are ignored
 //   0x304     mie                  MSIE (3), MTIE (7), MEIE (11)
 //   0x305     mtvec                trap handler address (direct mode, 4-byte aligned)
 //   0x340     mscratch             free for the trap handler
@@ -48,7 +48,7 @@ module csr #(
   parameter [DATA_WIDTH-1:0] HART_ID     = {DATA_WIDTH{1'b0}},
   parameter [DATA_WIDTH-1:0] MTVEC_RESET = {DATA_WIDTH{1'b0}},  // mtvec until software writes it
   parameter EN_M = 1,             // multiply and divide
-  parameter EN_A = 0,             // atomics
+  parameter EN_A = 1,             // atomics
   parameter EN_S = 0,             // supervisor mode
   parameter EN_U = 0              // user mode
 ) (

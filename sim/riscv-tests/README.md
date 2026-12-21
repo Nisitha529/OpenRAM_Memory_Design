@@ -18,7 +18,7 @@ registers the core does not have by catching the trap, and ends each test with `
 |---|---|---|
 | `rv32ui` | Base instructions | Yes |
 | `rv32um` | Multiply and divide | Yes |
-| `rv32ua` | Atomics | Yes, and all fail until milestone 2 |
+| `rv32ua` | Atomics | Yes |
 | `rv32mi` | Machine mode: traps and control registers | Yes; `breakpoint` and `pmpaddr` fail (optional features) |
 | `rv32si` | Supervisor mode | Needs milestone 5. `env/v` then runs the other suites under virtual memory. |
 

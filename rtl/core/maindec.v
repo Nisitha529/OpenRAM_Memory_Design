@@ -1,4 +1,6 @@
-module maindec(
+module maindec #(
+  parameter EN_A = 1       // atomics
+) (
   input  [6:0]  op,
   output        regwrite,
   output [1:0]  resultsrc,
@@ -35,6 +37,7 @@ module maindec(
       7'b0110111: controls = 14'b1_100_1_01_0_00_0_00_0; // lui
       7'b1100111: controls = 14'b1_000_0_01_0_10_0_00_1; // jalr
       7'b1110011: controls = 14'b1_000_1_11_0_00_0_00_0; // csr read: rd = 0 + CSR (csr.v)
+      7'b0101111: controls = (EN_A != 0) ? 14'b1_101_0_01_0_01_0_00_0 : 14'b0; // lr, sc, amo: address rs1 + 0, result like a load's
       7'b0000000: controls = 14'b0_000_0_00_0_00_0_00_0; // nop / reset
       default:    controls = 14'b0_000_0_00_0_00_0_00_0; // fallback safe
     endcase

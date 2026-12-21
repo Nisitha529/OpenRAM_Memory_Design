@@ -1,6 +1,6 @@
 /*
-  Name: RISC V RV32IM
-  Description: RV32IM, Zicsr, machine mode with precise traps
+  Name: RISC V RV32IMA
+  Description: RV32IMA, Zicsr, machine mode with precise traps
                5 stage pipeline
                Hazard Unit is present for handling both control and data hazards
 
@@ -11,6 +11,10 @@
     divide    33 cycles in execute; the stages behind it hold, the ones ahead
               drain. Divide by zero and -2^31 / -1 give the results the RISC-V
               specification defines (there are no traps)
+
+  A extension (lr.w sc.w amo*.w), see atomic.v: amo*.w reads, computes and writes
+  in the memory stage, two cycles more than a load; the pipeline is held
+  meanwhile. sc.w takes one extra cycle when it stores.
 
   Traps (docs/core_roadmap_proposal.md, section 4): illegal instructions, ecall,
   ebreak, misaligned loads, stores and jump targets, and bad CSR accesses trap to
@@ -36,7 +40,7 @@
   With freeze = 0 and the original combinational imem/dmem (pcf, aluresultm,
   memwritem ports) the core behaves exactly as before.
 
-  Parameters (the defaults give the RV32IM core of the chip):
+  Parameters (the defaults give the RV32IMA core of the chip):
     HART_ID       core ID, read as the mhartid CSR
     RESET_PC      address of the first instruction after reset
     MTVEC_RESET   trap handler address until software writes mtvec
@@ -44,11 +48,12 @@
                   are then illegal
     EN_TRACE      1 builds the trace port (trace.v): one record on trace_* for every
                   instruction that finishes or traps. With 0 the ports read zero
-    EN_A EN_S EN_U  atomics, supervisor mode, user mode: not built yet, must be 0
+    EN_A          atomics; 0 removes them in the same way
+    EN_S EN_U     supervisor mode, user mode: not built yet, must be 0
     DATA_WIDTH    register and address width: must be 32. The trap logic, pipeline
                   registers, register file, muxes and immediates follow it. A
-                  64-bit core also needs a 64-bit muldiv, load_extend and
-                  store_align, the word operations (addw ...) in the ALU path,
+                  64-bit core also needs a 64-bit muldiv, atomic, load_extend
+                  and store_align, the word operations (addw ...) in the ALU path,
                   and 64-bit caches.
   EN_* set both misa (csr.v) and the list of legal instructions (controller.v).
 */
@@ -59,7 +64,7 @@ module riscv_module #(
   parameter [DATA_WIDTH-1:0] RESET_PC    = {DATA_WIDTH{1'b0}},
   parameter [DATA_WIDTH-1:0] MTVEC_RESET = {DATA_WIDTH{1'b0}},
   parameter EN_M = 1,
-  parameter EN_A = 0,
+  parameter EN_A = 1,
   parameter EN_S = 0,
   parameter EN_U = 0,
   parameter EN_TRACE = 0
@@ -105,9 +110,6 @@ module riscv_module #(
   if (DATA_WIDTH != 32) begin : g_check_width
     ERROR_riscv_module_DATA_WIDTH_must_be_32 stop ();
   end
-  if (EN_A != 0) begin : g_check_a
-    ERROR_riscv_module_EN_A_atomics_are_not_built_yet stop ();
-  end
   if (EN_S != 0) begin : g_check_s
     ERROR_riscv_module_EN_S_supervisor_mode_is_not_built_yet stop ();
   end
@@ -151,14 +153,58 @@ module riscv_module #(
   wire [1:0]  tvalsel_e;
   wire [3:0]  causem;
 
+  // A extension. core_* are the memory stage's own signals; atomic.v turns them into
+  // what the memory sees, and holds the core while an atomic needs another step.
+  wire        amom, lrm, scm;
+  wire [4:0]  funct5m;
+  wire        core_memreadm, core_memwritem;
+  wire [DATA_WIDTH-1:0] core_writedatam, core_readdatam;
+  wire        atomic_busy, atomic_store;
+  wire        hold = freeze | atomic_busy;
+  generate
+  if (EN_A != 0) begin : g_atomic
+    atomic #(.DATA_WIDTH(DATA_WIDTH)) u_atomic (
+      .clk         (clk),
+      .reset       (reset),
+      .freeze      (freeze),
+      .trap        (trap_now),
+      .amom        (amom),
+      .lrm         (lrm),
+      .scm         (scm),
+      .funct5m     (funct5m),
+      .readm       (core_memreadm),
+      .writem      (core_memwritem),
+      .addrm       (aluresultm),
+      .storem      (core_writedatam),
+      .resultm     (core_readdatam),
+      .busy        (atomic_busy),
+      .readdatam   (readdatam),
+      .memreadm    (memreadm),
+      .memwritem   (memwritem),
+      .writedatam  (writedatam),
+      .store_next  (atomic_store)
+    );
+  end else begin : g_no_atomic
+    // the decoder reports these instructions as illegal, so the flags stay 0
+    wire unused_bits = &{1'b0, amom, lrm, scm, funct5m};
+    assign memreadm       = core_memreadm;
+    assign memwritem      = core_memwritem;
+    assign writedatam     = core_writedatam;
+    assign core_readdatam = readdatam;
+    assign atomic_busy    = 1'b0;
+    assign atomic_store   = 1'b0;
+  end
+  endgenerate
+
   // CACHE: the data request that should be served in the next cycle is the
   // execute-stage access (it moves to memory stage at the next edge). While
   // frozen nothing moves, so keep asking for the memory-stage access instead.
-  assign dreq_we    = freeze ? memwritem  : memwritee;
-  assign dreq_re    = freeze ? memreadm   : memreade;
-  assign dreq_addr  = freeze ? aluresultm : aluresulte;
-  assign dreq_wdata = freeze ? writedatam : storedatae;
-  assign dreq_wmask = freeze ? wmaskm     : wmaske;
+  // An atomic that needs another step asks for its store, or for nothing.
+  assign dreq_we    = freeze ? memwritem  : atomic_busy ? atomic_store : memwritee;
+  assign dreq_re    = freeze ? memreadm   : atomic_busy ? 1'b0         : memreade;
+  assign dreq_addr  = hold   ? aluresultm : aluresulte;
+  assign dreq_wdata = hold   ? writedatam : storedatae;
+  assign dreq_wmask = hold   ? wmaskm     : wmaske;
 
   controller #(
     .DATA_WIDTH    (DATA_WIDTH),
@@ -189,16 +235,16 @@ module riscv_module #(
     .lte           (lte),
     .ltue          (ltue),
     .flushe        (flushe),
-    .freeze        (freeze),
+    .freeze        (hold),
     .mdstall       (mdstall),
     .mule          (mule),
     .dive          (dive),
     .memwritee     (memwritee),
     .memreade      (memreade),
-    .memreadm      (memreadm),
+    .memreadm      (core_memreadm),
     .resultsrce0   (resultsrce0),
     .resultsrcw    (resultsrcw),
-    .memwritem     (memwritem),
+    .memwritem     (core_memwritem),
     .pcjalsrce     (pcjalsrce),
     .pcsrce        (pcsrce),
     .alusrcae      (alusrcae),
@@ -208,7 +254,11 @@ module riscv_module #(
     .immsrcd        (immsrcd),
     .alucontrole   (alucontrole),
     .funct3e       (funct3e),
-    .funct3w       (funct3w)
+    .funct3w       (funct3w),
+    .amom          (amom),
+    .lrm           (lrm),
+    .scm           (scm),
+    .funct5m       (funct5m)
   );
 
   hazardunit hazardunit_01 (
@@ -280,9 +330,9 @@ module riscv_module #(
     .instrf        (instrf),
     .instrd        (instrd),
     .aluresultm    (aluresultm),
-    .writedatam    (writedatam),
+    .writedatam    (core_writedatam),
     .wmaskm        (wmaskm),
-    .readdatam     (readdatam),
+    .readdatam     (core_readdatam),
     .forwardae     (forwardae),
     .forwardbe     (forwardbe),
     .rs1d          (rs1d),
@@ -296,13 +346,14 @@ module riscv_module #(
     .stallf        (stallf),
     .flushd        (flushd),
     .flushe        (flushe),
-    .freeze        (freeze),
+    .freeze        (hold),
     .imem_addr     (imem_addr),
     .aluresulte    (aluresulte),
     .storedatae    (storedatae),
     .wmaske        (wmaske),
-    .memreadm      (memreadm),
+    .memreadm      (core_memreadm),
     .memwritem     (memwritem),
+    .storedatam    (writedatam),
     .trace_valid    (trace_valid),
     .trace_pc       (trace_pc),
     .trace_insn     (trace_insn),

@@ -1,5 +1,5 @@
 // test_params.S - the core's parameters. sim/run.sh params runs it on a core with
-//   RESET_PC = 0x100, MTVEC_RESET = 0x200, HART_ID = 3, EN_M = 0
+//   RESET_PC = 0x100, MTVEC_RESET = 0x200, HART_ID = 3, EN_M = 0, EN_A = 0
 // so it fails on the default core. At address 0, where the default core would start,
 // is a jump to fail (check 1).
 //
@@ -9,16 +9,23 @@
 //   HART_ID       mhartid reads 3
 //   EN_M = 0      misa has no M bit, and all eight multiply and divide instructions
 //                 are illegal: cause 2, mtval = the instruction, rd not written
+//   EN_A = 0      misa has no A bit, and lr.w, sc.w and amo*.w are illegal
 //
 // The handler counts traps in s8, saves mcause (s9), mepc (s10) and mtval (s11), and
 // returns behind the trapping instruction.
 #include "common.h"
 
-// one M instruction: it must trap as illegal and leave its rd (a0) alone
-.macro ILLEGAL_M insn, num
+// one instruction the core lacks: it must trap as illegal and leave its rd (a0) alone
+.macro ILLEGAL insn, args:vararg
   addi s7, s7, 1
   li   a0, 0x55
-7001: \insn a0, a1, a2
+7001: \insn a0, \args
+.endm
+.macro ILLEGAL_M insn, num
+  ILLEGAL \insn, a1, a2
+  TRAPPED \num
+.endm
+.macro TRAPPED num
   li   gp, \num
   bne  s8, s7, fail
   li   t6, 2
@@ -47,7 +54,7 @@ _start:
   csrr a0, mhartid
   CHECK a0, 3, 4
   csrr a0, misa
-  CHECK a0, 0x40000100, 5      // RV32I: no M bit
+  CHECK a0, 0x40000100, 5      // RV32I: no M bit, no A bit
   j    part2
 
   .org 0x200                   // MTVEC_RESET
@@ -78,6 +85,18 @@ part2:
   add  a0, a1, a2              // ordinary arithmetic is untouched
   CHECK a0, 1007, 16
   CHECKR s8, s7, 17
+  li   a3, 0x20000             // atomics: illegal, and memory stays as it is
+  sw   a2, 0(a3)
+  ILLEGAL lr.w, (a3)
+  TRAPPED 18
+  ILLEGAL sc.w, a1, (a3)
+  TRAPPED 19
+  ILLEGAL amoswap.w, a1, (a3)
+  TRAPPED 20
+  ILLEGAL amoadd.w, a1, (a3)
+  TRAPPED 21
+  lw   a0, 0(a3)
+  CHECK a0, 7, 22
   j    pass
 
   TEST_END

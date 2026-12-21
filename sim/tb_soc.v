@@ -16,7 +16,7 @@
 //   +trace=<file>      write every finished or trapping instruction, in the format of Spike's
 //                      logs (needs EN_TRACE=1; sim/run.sh spike compares it with Spike)
 //
-// Parameters HART_ID, RESET_PC, MTVEC_RESET, EN_M and EN_TRACE go to the core (riscv_module.v);
+// Parameters HART_ID, RESET_PC, MTVEC_RESET, EN_M, EN_A and EN_TRACE go to the core (riscv_module.v);
 // sim/run.sh sets them with PARAMS="NAME=value ...".
 //
 // Programs may store up to 8 performance counters at 0x3ff10.. (printed as Perf[n]).
@@ -30,6 +30,7 @@ module tb_soc #(
   parameter [31:0] RESET_PC    = 32'd0,
   parameter [31:0] MTVEC_RESET = 32'd0,
   parameter EN_M = 1,
+  parameter EN_A = 1,
   parameter EN_TRACE = 0
 );
 
@@ -92,7 +93,7 @@ module tb_soc #(
 
   riscv_module
 `ifndef GL                                 // a gate-level netlist has no parameters
-  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_TRACE(EN_TRACE))
+  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_TRACE(EN_TRACE))
 `endif
   core (
     .clk(clk), .reset(rst),
@@ -120,7 +121,7 @@ module tb_soc #(
   wire [12:0]  mem_addr;
   wire [255:0] mem_din, mem_dout;
 
-  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_TRACE(EN_TRACE)) soc (
+  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_TRACE(EN_TRACE)) soc (
     .clk(clk), .rst(rst),
     .l1d_flush(l1d_flush), .l2_flush(l2_flush),
     .l1d_busy(l1d_busy), .l2_busy(l2_busy),
@@ -176,6 +177,7 @@ module tb_soc #(
   // ---- trace file ----
   // The format of Spike's logs, so that both can be read side by side:
   //   core   0: 3 <pc> (<instruction>) x<rd> <value> mem <address> <stored value>
+  // with one "mem" for a load or a store, and two for an amo*.w: the read, then the write
   //   core   0: exception trap_<name>, epc <pc>    and the next line:  tval <value>
   // The last record is the store to tohost.
   integer        trace_fd = 0;
@@ -211,7 +213,8 @@ module tb_soc #(
     end else begin
       $fwrite(trace_fd, "core   0: 3 0x%08h (0x%08h)", trace_pc, trace_insn);
       if (trace_rd != 0) $fwrite(trace_fd, " x%0d 0x%08h", trace_rd, trace_rd_data);
-      if (trace_load || trace_store) $fwrite(trace_fd, " mem 0x%08h", trace_addr);
+      if (trace_load)  $fwrite(trace_fd, " mem 0x%08h", trace_addr);
+      if (trace_store) $fwrite(trace_fd, " mem 0x%08h", trace_addr);
       if (trace_store)
         case (trace_mask)
           4'b1111: $fwrite(trace_fd, " 0x%08h", trace_store_data);

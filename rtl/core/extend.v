@@ -25,6 +25,9 @@ module extend #(
       // U-type: e.g., lui
       3'b100: immext = {{(DATA_WIDTH-32){instr[31]}}, instr[31:12], 12'b0};
 
+      // no immediate: atomics use rs1 itself as the address
+      3'b101: immext = {DATA_WIDTH{1'b0}};
+
       default: immext = {DATA_WIDTH{1'bx}};
     endcase
   end

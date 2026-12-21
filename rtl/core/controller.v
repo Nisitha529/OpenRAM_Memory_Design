@@ -1,7 +1,7 @@
 module controller #(
   parameter DATA_WIDTH = 32,   // 32 or 64: which instructions are legal
   parameter EN_M = 1,          // multiply and divide
-  parameter EN_A = 0,          // atomics
+  parameter EN_A = 1,          // atomics
   parameter EN_S = 0           // supervisor mode
 ) (
   input         clk,
@@ -12,7 +12,7 @@ module controller #(
   input         lte,
   input         ltue,
   input         flushe,
-  input         freeze,        // CACHE: hold all pipeline registers
+  input         freeze,        // CACHE, atomics: hold all pipeline registers
   input         mdstall,       // divide busy: hold execute, bubble into memory
   // execute-stage facts from the datapath, for traps
   input         misal_e,       // the load / store address is not aligned to its size
@@ -26,7 +26,7 @@ module controller #(
   output        memwritee,     // CACHE: store request from execute (none if it traps)
   output        memreade,      // CACHE: load request from execute (none if it traps)
   output        memwritem,
-  output        memreadm,      // CACHE: load in memory stage
+  output        memreadm,      // CACHE: load in memory stage (also lr.w and amo*.w)
   output        pcjalsrce,
   output        pcsrce,
   output        alusrcae,
@@ -37,6 +37,10 @@ module controller #(
   output [3:0]  alucontrole,
   output [2:0]  funct3e,       // branch type / store size in execute
   output [2:0]  funct3w,       // load size and sign in writeback
+  output        amom,          // A extension, memory stage (atomic.v): amo*.w
+  output        lrm,           // ... lr.w
+  output        scm,           // ... sc.w
+  output [4:0]  funct5m,       // ... which amo
   // traps
   output        exc_e,         // the instruction in execute traps
   output [1:0]  tvalsel_e,     // its mtval: 00 zero, 01 instruction bits, 10 address, 11 target
@@ -73,8 +77,10 @@ module controller #(
   wire       mrete, csre, csrwre;
   wire       excm, mretm, csrwm;
   wire       memwritee_raw;
+  wire       amoe, lre, sce;  // atomics in execute
+  wire [4:0] funct5e;
 
-  maindec md (
+  maindec #(.EN_A(EN_A)) md (
     .op         (op),
     .resultsrc  (resultsrcmd),
     .memwrite   (memwrited),
@@ -167,6 +173,11 @@ module controller #(
   // An instruction that traps in decode does nothing else. Of the system
   // instructions only the CSR instructions write a register.
   wire okd     = validd && !excd;
+  // Atomics (EN_A): lr.w and sc.w have their own codes, the rest are amo*.w
+  wire atomd   = okd && (op == 7'b0101111);
+  wire lrd     = atomd && (instr[31:27] == 5'b00010);
+  wire scd     = atomd && (instr[31:27] == 5'b00011);
+  wire amod    = atomd && !lrd && !scd;
 
   // M extension: funct3[2] = 0 multiply (mul mulh mulhsu mulhu),
   //              funct3[2] = 1 divide   (div divu rem remu).
@@ -191,6 +202,10 @@ module controller #(
     .mretd       (mretd),
     .csrd        (csrd),
     .csrwrd      (csrwrd),
+    .amod        (amod),
+    .lrd         (lrd),
+    .scd         (scd),
+    .funct5d     (instr[31:27]),
     .funct3d     (funct3),
     .regwrited   (okd && regwrited && (op != OP_SYSTEM || csrd)),
     .memwrited   (okd && memwrited),
@@ -216,6 +231,10 @@ module controller #(
     .mrete       (mrete),
     .csre        (csre),
     .csrwre      (csrwre),
+    .amoe        (amoe),
+    .lre         (lre),
+    .sce         (sce),
+    .funct5e     (funct5e),
     .funct3e     (funct3e)
   );
 
@@ -241,9 +260,12 @@ module controller #(
   // PC + imm unless another JALR happened to be in decode at the same time.
   assign pcjalsrce = jalre;
 
-  wire loade   = (resultsrce == 2'b01);
-  wire ldmis   = loade & misal_e;                       // cause 4
-  wire stmis   = memwritee_raw & misal_e;               // cause 6
+  // Atomics return their result like a load, so the load-use stall covers them. lr.w and
+  // amo*.w also start by reading; sc.w asks for nothing before the memory stage. A
+  // misaligned lr.w counts as a load, a misaligned sc.w or amo*.w as a store.
+  wire loade   = (resultsrce == 2'b01) & ~sce;
+  wire ldmis   = loade & ~amoe & misal_e;                       // cause 4
+  wire stmis   = (memwritee_raw | amoe | sce) & misal_e;        // cause 6
   wire jmpmis  = pcsrce & tgtmis_e;                     // cause 0, on the jump itself
   wire csrbad  = csre & (~csr_exists_e | (csrwre & csr_ro_e));   // cause 2
   assign exc_e = exce_d | ldmis | stmis | jmpmis | csrbad;
@@ -273,6 +295,10 @@ module controller #(
     .causee      (cause_e),
     .mrete       (mrete & ~exc_e),
     .csrwe       (csrwre & ~exc_e),
+    .amoe        (amoe & ~exc_e),
+    .lre         (lre & ~exc_e),
+    .sce         (sce & ~exc_e),
+    .funct5e     (funct5e),
     .regwritem   (regwritem),
     .memwritem   (memwritem),
     .resultsrcm  (resultsrcm),
@@ -281,7 +307,11 @@ module controller #(
     .excm        (excm),
     .causem      (causem),
     .mretm       (mretm),
-    .csrwm       (csrwm)
+    .csrwm       (csrwm),
+    .amom        (amom),
+    .lrm         (lrm),
+    .scm         (scm),
+    .funct5m     (funct5m)
   );
 
   // ---------------- memory stage: the commit point ----------------
@@ -312,6 +342,6 @@ module controller #(
 
   assign resultsrce0  = resultsrce[0];
   assign mule         = (resultsrce == 2'b11);
-  assign memreadm     = (resultsrcm == 2'b01);
+  assign memreadm     = (resultsrcm == 2'b01) & ~scm;
 
 endmodule

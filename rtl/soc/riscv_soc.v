@@ -42,7 +42,7 @@ module riscv_soc #(
   parameter [31:0] RESET_PC    = 32'd0,
   parameter [31:0] MTVEC_RESET = 32'd0,
   parameter EN_M = 1,
-  parameter EN_A = 0,
+  parameter EN_A = 1,
   parameter EN_S = 0,
   parameter EN_U = 0,
   parameter EN_TRACE = 0

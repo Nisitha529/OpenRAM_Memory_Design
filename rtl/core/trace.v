@@ -16,7 +16,7 @@
 //   trap              it trapped and had no other effect: cause and tval are what
 //                     mcause and mtval receive, pc is what mepc receives
 //   rd, rd_data       the register it wrote; rd = 0 if none
-//   load, store       it accessed memory or a device at addr
+//   load, store       it read or wrote memory or a device at addr; amo*.w does both
 //   mask, store_data  bytes a store wrote (bit i = byte i), in their byte lanes
 // cause and tval mean something only with trap, addr only with load or store, mask
 // and store_data only with store.
@@ -35,7 +35,7 @@ module trace #(
   input      [DATA_WIDTH-1:0]   tvalm,
   input                         memreadm,
   input                         memwritem,
-  input      [DATA_WIDTH-1:0]   writedatam,
+  input      [DATA_WIDTH-1:0]   writedatam,  // what is written
   input      [DATA_WIDTH/8-1:0] wmaskm,
   // writeback
   input      [DATA_WIDTH-1:0]   pcplus4w,
