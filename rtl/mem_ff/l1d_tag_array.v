@@ -1,5 +1,5 @@
-// l1d_tag_array: 32 x 11 bits, flip-flop version for the sky130 chip build.
-// Used by: L1D tags (9-bit tag + valid + dirty).
+// l1d_tag_array: 32 x 10 bits, flip-flop version for the sky130 chip build.
+// Used by: L1D tags (9-bit tag + valid; write-through, so no dirty bit).
 // Same ports and cycle behaviour as the OpenRAM macro it replaces
 // (OpenRAM's sky130 build of this array had DRC/LVS errors).
 module l1d_tag_array (
@@ -10,14 +10,14 @@ module l1d_tag_array (
   input          clk0,
   input          csb0,
   input  [4:0]   addr0,
-  input  [10:0] din0,
+  input  [9:0] din0,
   input          clk1,
   input          csb1,
   input  [4:0]   addr1,
-  output [10:0] dout1
+  output [9:0] dout1
 );
 
-  ff_ram_1r1w #(.DATA_WIDTH(11), .ADDR_WIDTH(5)) ram (
+  ff_ram_1r1w #(.DATA_WIDTH(10), .ADDR_WIDTH(5)) ram (
 `ifdef USE_POWER_PINS
     .vccd1(vccd1), .vssd1(vssd1),
 `endif

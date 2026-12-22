@@ -41,6 +41,7 @@ module controller #(
   output        lrm,           // ... lr.w
   output        scm,           // ... sc.w
   output [4:0]  funct5m,       // ... which amo
+  output        fencei_now,    // a fence.i commits now: the instruction cache must be emptied
   // traps
   output        exc_e,         // the instruction in execute traps
   output [1:0]  tvalsel_e,     // its mtval: 00 zero, 01 instruction bits, 10 address, 11 target
@@ -79,6 +80,7 @@ module controller #(
   wire       memwritee_raw;
   wire       amoe, lre, sce;  // atomics in execute
   wire [4:0] funct5e;
+  wire       fenceie, fenceim;  // fence.i in execute, memory stage
 
   maindec #(.EN_A(EN_A)) md (
     .op         (op),
@@ -178,6 +180,7 @@ module controller #(
   wire lrd     = atomd && (instr[31:27] == 5'b00010);
   wire scd     = atomd && (instr[31:27] == 5'b00011);
   wire amod    = atomd && !lrd && !scd;
+  wire fenceid = okd && (op == 7'b0001111) && (funct3 == 3'b001);
 
   // M extension: funct3[2] = 0 multiply (mul mulh mulhsu mulhu),
   //              funct3[2] = 1 divide   (div divu rem remu).
@@ -206,6 +209,7 @@ module controller #(
     .lrd         (lrd),
     .scd         (scd),
     .funct5d     (instr[31:27]),
+    .fenceid     (fenceid),
     .funct3d     (funct3),
     .regwrited   (okd && regwrited && (op != OP_SYSTEM || csrd)),
     .memwrited   (okd && memwrited),
@@ -235,6 +239,7 @@ module controller #(
     .lre         (lre),
     .sce         (sce),
     .funct5e     (funct5e),
+    .fenceie     (fenceie),
     .funct3e     (funct3e)
   );
 
@@ -299,6 +304,7 @@ module controller #(
     .lre         (lre & ~exc_e),
     .sce         (sce & ~exc_e),
     .funct5e     (funct5e),
+    .fenceie     (fenceie & ~exc_e),
     .regwritem   (regwritem),
     .memwritem   (memwritem),
     .resultsrcm  (resultsrcm),
@@ -311,18 +317,22 @@ module controller #(
     .amom        (amom),
     .lrm         (lrm),
     .scm         (scm),
-    .funct5m     (funct5m)
+    .funct5m     (funct5m),
+    .fenceim     (fenceim)
   );
 
   // ---------------- memory stage: the commit point ----------------
   // Rule 2: a trap is taken when the faulty instruction is here. Everything older
-  // has left; everything younger is dropped. mret and CSR writes also redirect:
-  // fetching starts again behind them (rule 5), so no later instruction can see
-  // the old state. Nothing happens while the pipeline is frozen.
+  // has left; everything younger is dropped. mret, CSR writes and fence.i also
+  // redirect: fetching starts again behind them (rule 5), so no later instruction can
+  // see the old state. For fence.i the SoC also empties the instruction cache, so the
+  // instructions are fetched again from memory, where every store already is (the L1D
+  // is write-through). Nothing happens while the pipeline is frozen.
   assign trap_m   = validm & excm;
   assign mret_m   = validm & mretm;
   assign commit_m = validm & ~excm;
-  assign redirect = ~freeze & (trap_m | mret_m | (validm & csrwm));
+  assign redirect = ~freeze & (trap_m | mret_m | (validm & (csrwm | fenceim)));
+  assign fencei_now = ~freeze & validm & fenceim;
   assign retire   = ~freeze & commit_m;
   assign csr_we   = ~freeze & validm & csrwm;
   assign trap_now = ~freeze & trap_m;

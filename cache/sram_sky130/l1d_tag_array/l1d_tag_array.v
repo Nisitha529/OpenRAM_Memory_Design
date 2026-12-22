@@ -1,6 +1,6 @@
 // OpenRAM SRAM model
 // Words: 32
-// Word size: 11
+// Word size: 10
 
 module l1d_tag_array(
 `ifdef USE_POWER_PINS
@@ -13,7 +13,7 @@ module l1d_tag_array(
     clk1,csb1,addr1,dout1
   );
 
-  parameter DATA_WIDTH = 11 ;
+  parameter DATA_WIDTH = 10 ;
   parameter ADDR_WIDTH = 5 ;
   parameter RAM_DEPTH = 1 << ADDR_WIDTH;
   // FIXME: This delay is arbitrary.
@@ -61,7 +61,7 @@ module l1d_tag_array(
     addr1_reg = addr1;
     if (!csb0 && !csb1 && (addr0 == addr1))
          $display($time," WARNING: Writing and reading addr0=%b and addr1=%b simultaneously!",addr0,addr1);
-    #(T_HOLD) dout1 = 11'bx;
+    #(T_HOLD) dout1 = 10'bx;
     if ( !csb1_reg && VERBOSE ) 
       $display($time," Reading %m addr1=%b dout1=%b",addr1_reg,mem[addr1_reg]);
   end
@@ -72,7 +72,7 @@ module l1d_tag_array(
   always @ (negedge clk0)
   begin : MEM_WRITE0
     if (!csb0_reg) begin
-        mem[addr0_reg][10:0] = din0_reg[10:0];
+        mem[addr0_reg][9:0] = din0_reg[9:0];
     end
   end
 

@@ -26,7 +26,8 @@ module top_module (
     .dreq_we     (),
     .dreq_re     (),
     .dreq_addr   (),
-    .dreq_wdata  ()
+    .dreq_wdata  (),
+    .fencei      ()
   );
 
   imem imem_inst (

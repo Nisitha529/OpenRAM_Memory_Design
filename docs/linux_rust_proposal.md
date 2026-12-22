@@ -132,6 +132,9 @@ repeated store wins the L2 every time, and the instruction never arrives. The sy
 
 ### 3.4 What to build
 
+Steps 1 to 3 are built (2026-12-22, milestone 2).
+
+
 1. Set the L1D to write-through and regenerate it. Its tags become one bit narrower, and it loses its flush input.
 2. Stop the SoC from re-sending an answered store.
 3. For `fence.i`: pulse the L1I's reset, drop any fetch in flight, and fetch again.

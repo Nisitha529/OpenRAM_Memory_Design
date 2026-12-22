@@ -93,7 +93,7 @@ This project builds a minimal understanding of that full picture.
             fetch                          load / store
   core ───────────► L1I                 ───────────► L1D
                     512 B, direct,                   512 B, direct,
-                    read-only                        write-back
+                    read-only                        write-through
                       │ 128-bit lines                   │
                       └────────► l2_arbiter ◄──────────┘   (L1D has priority)
                                      │
@@ -106,7 +106,7 @@ This project builds a minimal understanding of that full picture.
 | Cache | Size | Line | Organisation | SRAMs (OpenRAM, scn4m_subm 0.35 µm) |
 |---|---|---|---|---|
 | L1I | 512 B | 16 B | direct-mapped, read-only | `l1i_tag_array` 10b×32, `sram_128x32_1r1w` |
-| L1D | 512 B | 16 B | direct-mapped, write-back, byte write mask | `l1d_tag_array` 11b×32, `sram_128x32_1r1w` (same macro as L1I) |
+| L1D | 512 B | 16 B | direct-mapped, write-through, byte write mask | `l1d_tag_array` 10b×32, `sram_128x32_1r1w` (same macro as L1I) |
 | L2  | 2 KB | 32 B | 2-way, LRU, write-back | `l2_tag_array` 20b×32, 2× `l2_data_array` 256b×32, `l2_use_array` (flip-flops) |
 
 Notes:
@@ -173,7 +173,7 @@ for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
 
 **Two simulators, one testbench.** `SIM=icarus` or `SIM=verilator` picks one for `ideal`,
 `cached` and `all`. Both run `sim/tb_soc.v` and give the same output and cycle counts on
-all nine programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
+all ten programs. Without `SIM`, the short programs run in Icarus and `test_matmul` in
 Verilator (Icarus if Verilator 5 is not installed).
 
 | | Icarus | Verilator |
@@ -200,15 +200,16 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 
 | Test | Ideal memories | L1I + L1D + L2 + DRAM |
 |---|---|---|
-| `tb_l1d` (2000 random accesses with random byte masks, L1D alone) | – | PASS, DRAM consistent after flush |
+| `tb_l1d` (2000 random accesses with random byte masks, L1D alone; the cache is invalidated four times in between) | – | PASS: DRAM holds every write one clock edge after the cache answers it, no flush |
 | `test_core` (all instruction types, hazards, `jalr` to odd addresses) | PASS, 724 cycles | PASS, 994 cycles |
-| `test_mem` (4 KB traffic, L1/L2 conflicts) | PASS, 116848 cycles | PASS, 121698 cycles |
-| `test_bytes` (`lb lh lbu lhu sb sh`: every offset, forwarding, partial-line misses and evictions, 3 KB byte and half-word loops) | PASS, 104681 cycles | PASS, 108322 cycles |
-| `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37043 cycles | PASS, 38312 cycles |
-| `test_csr` (`mhartid`, a CSR read right after it is written, `cycle` ranges and a write to `mcycle`, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide) | PASS, 265 cycles | PASS, 517 cycles |
-| `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1532 cycles | PASS, 2348 cycles |
-| `test_atomic` (all 9 `amo*.w` on operands where signed, unsigned and overflow differ; results, addresses and operands forwarded; 16 lines that collide in the caches; `lr.w`/`sc.w` with and without a reservation, across stores and traps; misaligned atomics; atomics behind a trap) | PASS, 3536 cycles | PASS, 5050 cycles |
-| `test_params` (a core with `RESET_PC` 0x100, `MTVEC_RESET` 0x200, `HART_ID` 3 and neither M nor A extension: start address, first trap without writing `mtvec`, `misa`, the missing instructions are illegal) | PASS, 444 cycles | PASS, 764 cycles |
+| `test_mem` (4 KB traffic, L1/L2 conflicts) | PASS, 116848 cycles | PASS, 120850 cycles |
+| `test_bytes` (`lb lh lbu lhu sb sh`: every offset, forwarding, partial-line misses and evictions, 3 KB byte and half-word loops) | PASS, 104681 cycles | PASS, 107937 cycles |
+| `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37043 cycles | PASS, 38274 cycles |
+| `test_csr` (`mhartid`, a CSR read right after it is written, `cycle` ranges and a write to `mcycle`, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide) | PASS, 265 cycles | PASS, 520 cycles |
+| `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1535 cycles | PASS, 2402 cycles |
+| `test_fencei` (code written with `sw`, `sh` and `sb`, then `fence.i`, then run: a new routine, one already in the L1I, the instruction right after the `fence.i`, a loop that patches its routine 50 times, `fence.i` behind a trap and in a trap handler) | PASS, 1369 cycles | PASS, 4016 cycles |
+| `test_atomic` (all 9 `amo*.w` on operands where signed, unsigned and overflow differ; results, addresses and operands forwarded; 16 lines that collide in the caches; `lr.w`/`sc.w` with and without a reservation, across stores and traps; misaligned atomics; atomics behind a trap) | PASS, 3536 cycles | PASS, 4975 cycles |
+| `test_params` (a core with `RESET_PC` 0x100, `MTVEC_RESET` 0x200, `HART_ID` 3 and neither M nor A extension: start address, first trap without writing `mtvec`, `misa`, the missing instructions are illegal) | PASS, 444 cycles | PASS, 765 cycles |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):
 
@@ -220,18 +221,17 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `rv32mi` (machine mode: traps and control registers) | 14 of 16 | 14 of 16 | 14 of 16 |
 
 - `ma_data` needs misaligned accesses in hardware. The core traps on them instead, and Linux handles the trap.
-- `fence_i` needs a way to empty the L1 instruction cache.
 - `breakpoint` and `pmpaddr` test optional features the core leaves out: debug triggers and memory protection.
 - The tests use their own start-up code (`env/p`), which needs traps: it skips the control registers the core lacks
   by catching the trap, and ends each test with `ecall`.
 
 `tb_divider` checks the divider alone: 6,000 random divides, with thousands of others dropped halfway.
 
-**Compared with Spike** (`sim/run.sh spike`). Spike is the reference simulator of RISC-V International. Our seven programs
+**Compared with Spike** (`sim/run.sh spike`). Spike is the reference simulator of RISC-V International. Our eight programs
 for the core and all 77 official tests run on both, and `sim/compare_trace.py` checks every instruction: PC, register
 write, memory access and trap (cause, PC, `mtval`). Each program runs with perfect memory, with random stalls and on the
-real caches: about 602,000 instructions in total. The only differences are the expected ones: `fence_i` on the real
-caches, where the core runs the old instruction, and `breakpoint`, which needs debug triggers.
+real caches: about 605,000 instructions in total. The only difference is the expected one: `breakpoint`, which needs
+debug triggers.
 
 - Values the specification leaves open are followed and left out: the cycle counter (Spike has no pipeline), the maker's
   ID registers, and `mtval` after `ebreak`.
@@ -240,7 +240,8 @@ caches, where the core runs the old instruction, and `breakpoint`, which needs d
 - `test_matmul` is left out: Spike has no accelerator.
 
 **Random programs** (`sim/run.sh random [count] [first seed]`, `sim/random_test.py`) are compared in the same way. They mix
-arithmetic, all kinds of memory accesses, atomics, branches, traps, CSRs and illegal instructions, and read back all their
+arithmetic, all kinds of memory accesses, atomics, branches, traps, CSRs, illegal instructions and code they write
+themselves and run after `fence.i`, and read back all their
 data at the end, so that a wrong store anywhere shows up. The seed fixes the program, so every failure can be repeated.
 `sim/run.sh all` includes 200 of them.
 
@@ -250,10 +251,10 @@ writable bits, traps, counters, and every combination of the extension flags. `s
 
 For every cached run the testbench also checks that
 - the final register file is identical to the ideal run, and
-- after flushing L1D then L2, DRAM holds exactly every store the program made.
+- after flushing the L2 (the L1D needs no flush), DRAM holds exactly every store the program made.
 
-`test_mem` in cached mode: 1674 L1D misses, 612 L1D write-backs, 248 L2 misses,
-131 L2 write-backs – every level of the hierarchy is exercised.
+`test_mem` in cached mode: 1674 L1D misses, 1431 stores written through to the L2, 248 L2
+misses, 131 L2 write-backs – every level of the hierarchy is exercised.
 
 ---
 
@@ -262,7 +263,7 @@ For every cached run the testbench also checks that
 | Macro | Size (µm) | DRC | LVS | Notes |
 |---|---|---|---|---|
 | `l1i_tag_array` | 705 × 582 | 0 | match | |
-| `l1d_tag_array` | 758 × 582 | 0 | match | |
+| `l1d_tag_array` | 705 × 582 | 0 | match | 10 bits since the L1D is write-through |
 | `l2_tag_array` | 972 × 582 | 0 | match | needs `words_per_row = 2` (`cache/sram_overrides/scn4m_subm/`); the default layout left one write driver's `w_en` unconnected |
 | `sram_128x32_1r1w` | 3085 × 855 | **2** | match | known issue, see below |
 | `l2_data_array` | 5989 × 983 | **2** | match | known issue, see below |
@@ -297,7 +298,7 @@ support (PDK from `~/OpenRAM`, open_pdks e8294524). The models simulate correctl
 | Macro | Size (µm) | DRC | LVS |
 |---|---|---|---|
 | `l1i_tag_array` | 248 × 189 | 6 | match |
-| `l1d_tag_array` | 253 × 189 | 6 | match |
+| `l1d_tag_array` | 248 × 189 | 6 | match |
 | `l2_tag_array` | 313 × 189 | 6 | **mismatch** |
 | `sram_128x32_1r1w` | 911 × 226 | 8 | **mismatch** |
 | `l2_data_array` | 1755 × 300 | 8 | **mismatch** |
@@ -428,7 +429,7 @@ The chip therefore uses an **8×8 array with tiling**; 16×16 stays a parameter.
 **Step 3 – DMA + SoC integration (done)**
 
 ```
- CPU writes A, B (cached)  ->  SYSCTRL flush  ->  CTRL = 3  ->  poll STATUS.done
+ CPU writes A, B (cached, written through)  ->  CTRL = 3  ->  poll STATUS.done
      ->  SYSCTRL invalidate  ->  CPU reads C (cached)
  Accelerator: DMA reads A, B lines from the L2 -> 8x8 tiles -> DMA writes C lines
 ```
@@ -447,12 +448,12 @@ The chip therefore uses an **8×8 array with tiling**; 16×16 stays a parameter.
 |---|---|
 | `0x0000_0000`–`0x0003_FFFF` | memory through the caches |
 | `0x4000_0000`–`0x4000_1FFF` | `matmul_accel` (not cached) |
-| `0x4001_0000` | SYSCTRL: write bit 0 flush L1D, bit 1 invalidate L1D; read bit 0 busy |
+| `0x4001_0000` | SYSCTRL: write bit 1 invalidate L1D; read bit 0 busy. Bit 0 (flush) is accepted and does nothing |
 | `0x4001_0004` | CYCLES: free-running cycle counter |
 
-- **Coherence**: the DMA works at the L2, below the write-back L1D. Before a job
-  software flushes the L1D (A and B may still be dirty there); after it,
-  software invalidates the L1D (it may hold stale copies of C). OpenCache has
+- **Coherence**: the DMA works at the L2, below the L1D. The L1D is write-through,
+  so A and B are already in the L2 when the job starts; after it, software
+  invalidates the L1D (it may hold stale copies of C). OpenCache has
   no invalidate, so SYSCTRL resets the L1D (clears every tag). SYSCTRL first
   blocks new L1D requests and waits for the cache to be idle; the core simply
   freezes if it needs data memory meanwhile.
@@ -461,13 +462,14 @@ The chip therefore uses an **8×8 array with tiling**; 16×16 stays a parameter.
 multiply, the core has no `mul`) vs. accelerator DMA job; C pre-filled with a
 marker through the L1D and compared backwards so stale lines would be caught:
 
-| Product | Software | Accelerator (flush + DMA + compute + invalidate) | Speed-up |
+| Product | Software | Accelerator (DMA + compute + invalidate) | Speed-up |
 |---|---|---|---|
-| 16×16 · 16×16 | 693 809 cycles | 2 768 cycles | ≈ 250× |
-| 5×13 · 13×11 | 121 052 cycles | 936 cycles | ≈ 130× |
+| 16×16 · 16×16 | 693 412 cycles | 2 724 cycles | ≈ 255× |
+| 5×13 · 13×11 | 120 897 cycles | 871 cycles | ≈ 140× |
 
-Removing the flush makes the program fail (DMA reads stale A/B); removing the
-invalidate makes it fail (CPU reads stale C markers). `sim/run.sh all` includes
+Removing the invalidate makes the program fail (CPU reads stale C markers). The flush
+it still writes has no effect: without it the program passes, where the old write-back
+L1D failed (DMA read stale A/B). `sim/run.sh all` includes
 this test; the accelerator unit test (`sim/run.sh accel [N]`) adds 6 DMA jobs
 against a memory model (N = 8, 4, 16 pass).
 
@@ -598,6 +600,21 @@ failure report because every immediate is decoded wrongly)
 - A misaligned `lr.w` traps like a load (cause 4), the others like a store (cause 6).
 - Synthesis sketch (sky130 ss corner, no wires): 6,700 µm², 4 % of the core.
 
+**Write-through L1D and `fence.i`** (`riscv_soc.v`, `cache/configs/l1d.py`)
+- The L1D is write-through (OpenCache `write_policy`): it answers a store in the very
+  cycle the L2 accepts it, so the L2 always holds the latest data. Instruction fetch,
+  the accelerator's DMA and, later, the page-table walker read below the L1D and never
+  see old data. The tags lose their dirty bit, and there is nothing to flush.
+- The SoC no longer sends a store again once the L1D has answered it. With write-through
+  each repeat would go to the L2 and, having priority there, could keep an instruction
+  fetch waiting for ever (4 of 6 programs hung in the experiment without this).
+- `fence.i`: in the cycle the core reports it, no fetch is started, so the L1I is idle
+  with nothing on its way from the L2. One cycle later a reset pulse makes it clear its
+  tags (32 cycles, one row each); then the core fetches the following instructions again.
+- Cost: no slowdown. The cached runs are slightly faster than with the write-back L1D
+  (`test_mem` 120,850 cycles instead of 121,698; the accelerator test 843,592 instead of
+  844,490).
+
 **Parameters** of `riscv_module` (the defaults give the core of the chip)
 
 | Parameter | Default | Meaning |
@@ -662,8 +679,10 @@ failure report because every immediate is decoded wrongly)
 - `mret`, and every CSR write, also redirect at the commit point: the instructions
   behind them are fetched again, so they see the new value.
 - The decoder reports every encoding outside RV32IMA + Zicsr + `fence` / `fence.i`
-  as illegal. `wfi`, `fence` and `fence.i` act as no-ops for now (`fence.i` gets its
-  real meaning with the L1I flush, milestone 2).
+  as illegal. `wfi` and `fence` act as no-ops: there are no interrupts yet, and the
+  core finishes its memory accesses in order.
+- `fence.i` commits like a CSR write: everything behind it is fetched again, and the
+  `fencei` output makes the SoC empty the L1I (below).
 - Not yet: interrupts, user and supervisor modes, virtual memory
   (docs/ROADMAP.md).
 

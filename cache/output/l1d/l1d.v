@@ -3,154 +3,142 @@
 
 
 
-module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush, csb, web, wmask, addr, din, dout, stall, main_csb);
+module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, web, wmask, addr, din, dout, stall, main_csb);
   reg \$auto$verilog_backend.cc:2189:dump_module$8  = 0;
   wire \$1 ;
-  wire \$10 ;
-  wire [31:0] \$101 ;
-  wire [2:0] \$102 ;
-  wire [8:0] \$104 ;
-  wire \$107 ;
-  wire [31:0] \$109 ;
-  wire [2:0] \$110 ;
-  wire [8:0] \$112 ;
-  wire \$115 ;
-  wire \$117 ;
-  wire \$119 ;
-  wire \$12 ;
-  wire \$121 ;
-  wire \$123 ;
-  wire \$125 ;
-  wire \$127 ;
-  wire \$129 ;
-  wire \$131 ;
-  wire \$133 ;
-  wire \$135 ;
-  wire \$137 ;
-  wire \$139 ;
-  wire \$14 ;
-  wire \$141 ;
-  wire \$143 ;
-  wire \$145 ;
-  wire \$147 ;
-  wire \$149 ;
-  wire \$151 ;
-  wire \$153 ;
-  wire \$155 ;
-  wire \$157 ;
-  wire \$159 ;
+  wire \$100 ;
+  wire \$102 ;
+  wire \$104 ;
+  wire \$106 ;
+  wire \$108 ;
+  wire \$11 ;
+  wire \$110 ;
+  wire \$112 ;
+  wire [31:0] \$114 ;
+  wire [2:0] \$115 ;
+  wire [8:0] \$117 ;
+  wire \$120 ;
+  wire [31:0] \$122 ;
+  wire [2:0] \$123 ;
+  wire [8:0] \$125 ;
+  wire \$128 ;
+  wire [5:0] \$13 ;
+  wire \$130 ;
+  wire \$132 ;
+  wire \$134 ;
+  wire \$136 ;
+  wire \$138 ;
+  wire [5:0] \$14 ;
+  wire \$140 ;
+  wire \$142 ;
+  wire \$144 ;
+  wire \$146 ;
+  wire \$148 ;
+  wire \$150 ;
+  wire \$152 ;
+  wire \$154 ;
+  wire \$156 ;
+  wire \$158 ;
   wire \$16 ;
-  wire \$161 ;
-  wire \$163 ;
-  wire \$165 ;
-  wire \$167 ;
-  wire \$169 ;
-  wire \$171 ;
-  wire \$173 ;
-  wire \$175 ;
-  wire \$177 ;
-  wire \$179 ;
-  wire [5:0] \$18 ;
-  wire \$181 ;
-  wire \$183 ;
-  wire \$185 ;
-  wire \$187 ;
-  wire \$189 ;
-  wire [5:0] \$19 ;
-  wire \$191 ;
-  wire \$193 ;
-  wire \$195 ;
-  wire [5:0] \$197 ;
-  wire [5:0] \$198 ;
+  wire \$160 ;
+  wire \$162 ;
+  wire \$164 ;
+  wire \$166 ;
+  wire \$168 ;
+  wire \$170 ;
+  wire \$172 ;
+  wire \$174 ;
+  wire \$176 ;
+  wire \$178 ;
+  wire \$18 ;
+  wire \$180 ;
+  wire \$182 ;
+  wire \$184 ;
+  wire \$186 ;
+  wire \$188 ;
+  wire \$190 ;
+  wire \$192 ;
+  wire \$194 ;
+  wire \$196 ;
+  wire \$198 ;
+  wire \$20 ;
   wire \$200 ;
   wire \$202 ;
   wire \$204 ;
   wire \$206 ;
   wire \$208 ;
-  wire \$21 ;
   wire \$210 ;
   wire \$212 ;
   wire \$214 ;
   wire \$216 ;
   wire \$218 ;
+  wire \$22 ;
   wire \$220 ;
   wire \$222 ;
-  wire [5:0] \$224 ;
-  wire [5:0] \$225 ;
-  wire \$227 ;
-  wire \$229 ;
-  wire \$23 ;
-  wire \$231 ;
-  wire \$233 ;
-  wire \$235 ;
-  wire \$237 ;
-  wire \$239 ;
-  wire \$241 ;
-  wire \$243 ;
-  wire \$245 ;
-  wire \$247 ;
-  wire \$249 ;
-  wire \$25 ;
-  wire \$251 ;
-  wire \$253 ;
-  wire \$255 ;
-  wire \$257 ;
-  wire \$259 ;
-  wire \$261 ;
-  wire \$263 ;
-  wire \$265 ;
-  wire \$267 ;
-  wire \$269 ;
-  wire \$27 ;
-  wire \$271 ;
-  wire \$273 ;
-  wire \$275 ;
-  wire \$277 ;
-  wire \$279 ;
-  wire \$281 ;
-  wire \$283 ;
-  wire \$285 ;
-  wire \$287 ;
-  wire \$29 ;
+  wire \$224 ;
+  wire \$226 ;
+  wire \$228 ;
+  wire \$230 ;
+  wire \$232 ;
+  wire \$234 ;
+  wire \$236 ;
+  wire \$238 ;
+  wire \$24 ;
+  wire \$240 ;
+  wire \$242 ;
+  wire \$244 ;
+  wire \$246 ;
+  wire \$248 ;
+  wire \$250 ;
+  wire \$252 ;
+  wire \$254 ;
+  wire \$256 ;
+  wire \$258 ;
+  wire \$26 ;
+  wire \$260 ;
+  wire \$262 ;
+  wire \$264 ;
+  wire \$266 ;
+  wire \$28 ;
   wire \$3 ;
-  wire \$31 ;
-  wire \$33 ;
-  wire \$35 ;
-  wire \$37 ;
-  wire \$39 ;
-  wire \$41 ;
-  wire \$43 ;
-  wire \$45 ;
-  wire \$47 ;
-  wire \$49 ;
+  wire \$30 ;
+  wire \$32 ;
+  wire \$34 ;
+  wire \$36 ;
+  wire \$38 ;
+  wire \$40 ;
+  wire \$42 ;
+  wire \$44 ;
+  wire \$46 ;
+  wire \$48 ;
   wire \$5 ;
-  wire \$51 ;
-  wire \$53 ;
-  wire \$55 ;
-  wire \$57 ;
-  wire \$59 ;
-  wire \$61 ;
-  wire \$63 ;
-  wire \$65 ;
-  wire \$67 ;
-  wire \$69 ;
-  wire [5:0] \$7 ;
-  wire \$71 ;
-  wire \$73 ;
-  wire \$75 ;
-  wire \$77 ;
-  wire \$79 ;
-  wire [5:0] \$8 ;
-  wire \$81 ;
-  wire \$83 ;
-  wire \$85 ;
-  wire \$87 ;
-  wire \$89 ;
-  wire \$91 ;
-  wire \$93 ;
-  wire \$95 ;
-  wire \$97 ;
-  wire \$99 ;
+  wire \$50 ;
+  wire \$52 ;
+  wire \$54 ;
+  wire \$56 ;
+  wire \$58 ;
+  wire \$60 ;
+  wire \$62 ;
+  wire \$64 ;
+  wire \$66 ;
+  wire \$68 ;
+  wire \$7 ;
+  wire \$70 ;
+  wire \$72 ;
+  wire \$74 ;
+  wire \$76 ;
+  wire \$78 ;
+  wire \$80 ;
+  wire \$82 ;
+  wire \$84 ;
+  wire \$86 ;
+  wire \$88 ;
+  wire \$9 ;
+  wire \$90 ;
+  wire \$92 ;
+  wire \$94 ;
+  wire \$96 ;
+  wire \$98 ;
   input [15:0] addr;
   wire [15:0] addr;
   input clk;
@@ -169,8 +157,6 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
   reg [31:0] din_reg_next;
   output [31:0] dout;
   reg [31:0] dout;
-  input flush;
-  wire flush;
   output [13:0] main_addr;
   reg [13:0] main_addr;
   output main_csb;
@@ -197,10 +183,10 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
   reg [8:0] tag_next;
   reg [4:0] tag_read_addr0;
   reg tag_read_csb0;
-  wire [10:0] tag_read_dout0;
+  wire [9:0] tag_read_dout0;
   reg [4:0] tag_write_addr0;
   reg tag_write_csb0;
-  reg [10:0] tag_write_din0;
+  reg [9:0] tag_write_din0;
   input web;
   wire web;
   reg web_reg = 1'h0;
@@ -209,146 +195,139 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
   wire [3:0] wmask;
   reg [3:0] wmask_reg = 4'h0;
   reg [3:0] wmask_reg_next;
-  assign \$99  = tag_read_dout0[10] &  \$97 ;
-  assign \$102  = 1'h0 +  offset;
-  assign \$104  = \$102  *  6'h20;
-  assign \$101  = data_read_dout0 >> \$104 ;
-  assign \$107  = ~  main_stall;
-  assign \$10  = ~  tag_read_dout0[9];
-  assign \$110  = 1'h0 +  offset;
-  assign \$112  = \$110  *  6'h20;
-  assign \$109  = main_dout >> \$112 ;
-  assign \$115  = ~  main_stall;
-  assign \$117  = tag_read_dout0[9] &  \$115 ;
-  assign \$119  = tag_read_dout0[8:0] ==  tag;
-  assign \$121  = tag_read_dout0[10] &  \$119 ;
-  assign \$123  = ~  web_reg;
-  assign \$125  = ~  main_stall;
-  assign \$127  = ~  main_stall;
-  assign \$12  = ~  main_stall;
-  assign \$129  = tag_read_dout0[9] &  \$127 ;
-  assign \$131  = tag_read_dout0[8:0] ==  tag;
-  assign \$133  = tag_read_dout0[10] &  \$131 ;
-  assign \$135  = ~  web_reg;
-  assign \$137  = ~  main_stall;
-  assign \$139  = ~  main_stall;
-  assign \$141  = tag_read_dout0[9] &  \$139 ;
-  assign \$143  = tag_read_dout0[8:0] ==  tag;
-  assign \$145  = tag_read_dout0[10] &  \$143 ;
-  assign \$147  = ~  web_reg;
-  assign \$14  = \$10  |  \$12 ;
-  assign \$149  = ~  main_stall;
-  assign \$151  = ~  web_reg;
-  assign \$153  = tag_read_dout0[8:0] ==  tag;
-  assign \$155  = tag_read_dout0[10] &  \$153 ;
-  assign \$157  = ~  web_reg;
-  assign \$159  = ~  main_stall;
-  assign \$161  = tag_read_dout0[8:0] ==  tag;
-  assign \$163  = tag_read_dout0[10] &  \$161 ;
-  assign \$165  = ~  web_reg;
-  assign \$167  = ~  main_stall;
-  assign \$169  = tag_read_dout0[8:0] ==  tag;
-  assign \$171  = tag_read_dout0[10] &  \$169 ;
-  assign \$173  = ~  web_reg;
-  assign \$175  = ~  main_stall;
-  assign \$177  = ~  web_reg;
-  assign \$179  = ~  tag_read_dout0[9];
-  assign \$181  = ~  main_stall;
-  assign \$183  = \$179  |  \$181 ;
-  assign \$185  = tag_read_dout0[8:0] ==  tag;
-  assign \$187  = tag_read_dout0[10] &  \$185 ;
-  assign \$189  = ~  main_stall;
-  assign \$191  = ~  tag_read_dout0[9];
-  assign \$193  = ~  main_stall;
-  assign \$195  = \$191  |  \$193 ;
-  assign \$198  = set +  1'h1;
+  assign \$9  = ~  main_stall;
+  assign \$100  = tag_read_dout0[9] &  \$98 ;
+  assign \$102  = ~  main_stall;
+  assign \$104  = web_reg |  \$102 ;
+  assign \$106  = ~  main_stall;
+  assign \$108  = ~  main_stall;
+  assign \$110  = tag_read_dout0[8:0] ==  tag;
+  assign \$112  = tag_read_dout0[9] &  \$110 ;
+  assign \$115  = 1'h0 +  offset;
+  assign \$117  = \$115  *  6'h20;
+  assign \$114  = data_read_dout0 >> \$117 ;
+  assign \$11  = ~  main_stall;
+  assign \$120  = ~  main_stall;
+  assign \$123  = 1'h0 +  offset;
+  assign \$125  = \$123  *  6'h20;
+  assign \$122  = main_dout >> \$125 ;
+  assign \$128  = ~  main_stall;
+  assign \$130  = ~  main_stall;
+  assign \$132  = ~  main_stall;
+  assign \$134  = tag_read_dout0[8:0] ==  tag;
+  assign \$136  = tag_read_dout0[9] &  \$134 ;
+  assign \$138  = ~  web_reg;
+  assign \$140  = ~  main_stall;
+  assign \$142  = tag_read_dout0[8:0] ==  tag;
+  assign \$144  = tag_read_dout0[9] &  \$142 ;
+  assign \$146  = ~  web_reg;
+  assign \$148  = ~  main_stall;
+  assign \$14  = set +  1'h1;
+  assign \$150  = tag_read_dout0[8:0] ==  tag;
+  assign \$152  = tag_read_dout0[9] &  \$150 ;
+  assign \$154  = ~  web_reg;
+  assign \$156  = ~  main_stall;
+  assign \$158  = ~  web_reg;
+  assign \$160  = tag_read_dout0[8:0] ==  tag;
+  assign \$162  = tag_read_dout0[9] &  \$160 ;
+  assign \$164  = ~  main_stall;
+  assign \$166  = web_reg |  \$164 ;
+  assign \$168  = ~  main_stall;
+  assign \$16  = tag_read_dout0[8:0] ==  tag;
+  assign \$170  = ~  main_stall;
+  assign \$172  = tag_read_dout0[8:0] ==  tag;
+  assign \$174  = tag_read_dout0[9] &  \$172 ;
+  assign \$176  = ~  main_stall;
+  assign \$178  = web_reg |  \$176 ;
+  assign \$180  = ~  main_stall;
+  assign \$182  = ~  main_stall;
+  assign \$184  = tag_read_dout0[8:0] ==  tag;
+  assign \$186  = tag_read_dout0[9] &  \$184 ;
+  assign \$188  = ~  main_stall;
+  assign \$18  = tag_read_dout0[9] &  \$16 ;
+  assign \$190  = web_reg |  \$188 ;
+  assign \$192  = ~  main_stall;
+  assign \$194  = ~  main_stall;
+  assign \$196  = tag_read_dout0[8:0] ==  tag;
+  assign \$198  = tag_read_dout0[9] &  \$196 ;
   assign \$1  = tag_read_dout0[8:0] ==  tag;
-  assign \$19  = set +  1'h1;
-  assign \$200  = tag_read_dout0[8:0] ==  tag;
-  assign \$202  = tag_read_dout0[10] &  \$200 ;
+  assign \$200  = ~  main_stall;
+  assign \$202  = web_reg |  \$200 ;
   assign \$204  = ~  main_stall;
-  assign \$206  = ~  tag_read_dout0[9];
+  assign \$206  = ~  main_stall;
   assign \$208  = ~  main_stall;
-  assign \$210  = \$206  |  \$208 ;
-  assign \$212  = tag_read_dout0[8:0] ==  tag;
-  assign \$214  = tag_read_dout0[10] &  \$212 ;
+  assign \$20  = ~  main_stall;
+  assign \$210  = tag_read_dout0[8:0] ==  tag;
+  assign \$212  = tag_read_dout0[9] &  \$210 ;
+  assign \$214  = ~  web_reg;
   assign \$216  = ~  main_stall;
-  assign \$218  = ~  tag_read_dout0[9];
-  assign \$21  = tag_read_dout0[8:0] ==  tag;
-  assign \$220  = ~  main_stall;
-  assign \$222  = \$218  |  \$220 ;
-  assign \$225  = set +  1'h1;
-  assign \$227  = tag_read_dout0[8:0] ==  tag;
-  assign \$229  = tag_read_dout0[10] &  \$227 ;
-  assign \$231  = ~  main_stall;
-  assign \$233  = ~  main_stall;
-  assign \$235  = tag_read_dout0[9] &  \$233 ;
-  assign \$237  = ~  main_stall;
-  assign \$23  = tag_read_dout0[10] &  \$21 ;
-  assign \$239  = tag_read_dout0[10] &  tag_read_dout0[9];
-  assign \$241  = tag_read_dout0[8:0] ==  tag;
-  assign \$243  = tag_read_dout0[10] &  \$241 ;
-  assign \$245  = ~  main_stall;
-  assign \$247  = ~  main_stall;
-  assign \$249  = ~  main_stall;
-  assign \$251  = ~  main_stall;
-  assign \$253  = tag_read_dout0[9] &  \$251 ;
-  assign \$255  = ~  main_stall;
-  assign \$257  = tag_read_dout0[10] &  tag_read_dout0[9];
-  assign \$25  = ~  main_stall;
-  assign \$259  = ~  main_stall;
-  assign \$261  = ~  main_stall;
-  assign \$263  = ~  main_stall;
-  assign \$265  = ~  main_stall;
-  assign \$267  = tag_read_dout0[9] &  \$265 ;
-  assign \$269  = ~  main_stall;
-  assign \$271  = tag_read_dout0[10] &  tag_read_dout0[9];
-  assign \$273  = ~  main_stall;
-  assign \$275  = ~  main_stall;
-  assign \$277  = ~  main_stall;
-  assign \$27  = tag_read_dout0[8:0] ==  tag;
-  assign \$279  = ~  main_stall;
-  assign \$281  = tag_read_dout0[9] &  \$279 ;
-  assign \$283  = ~  main_stall;
-  assign \$285  = tag_read_dout0[10] &  tag_read_dout0[9];
-  assign \$287  = ~  main_stall;
-  assign \$29  = tag_read_dout0[10] &  \$27 ;
-  assign \$31  = ~  main_stall;
-  assign \$33  = tag_read_dout0[8:0] ==  tag;
-  assign \$35  = tag_read_dout0[10] &  \$33 ;
-  assign \$37  = ~  main_stall;
-  assign \$3  = tag_read_dout0[10] &  \$1 ;
-  assign \$39  = tag_read_dout0[8:0] ==  tag;
-  assign \$41  = tag_read_dout0[10] &  \$39 ;
-  assign \$43  = ~  main_stall;
-  assign \$45  = tag_read_dout0[8:0] ==  tag;
-  assign \$47  = tag_read_dout0[10] &  \$45 ;
-  assign \$49  = ~  main_stall;
-  assign \$51  = set ==  5'h1f;
-  assign \$53  = ~  tag_read_dout0[9];
-  assign \$55  = ~  main_stall;
-  assign \$57  = \$53  |  \$55 ;
+  assign \$218  = ~  main_stall;
+  assign \$220  = ~  web_reg;
+  assign \$222  = ~  main_stall;
+  assign \$224  = ~  main_stall;
+  assign \$226  = tag_read_dout0[8:0] ==  tag;
+  assign \$228  = tag_read_dout0[9] &  \$226 ;
+  assign \$22  = web_reg |  \$20 ;
+  assign \$230  = ~  web_reg;
+  assign \$232  = ~  main_stall;
+  assign \$234  = ~  main_stall;
+  assign \$236  = ~  web_reg;
+  assign \$238  = ~  main_stall;
+  assign \$240  = ~  main_stall;
+  assign \$242  = tag_read_dout0[8:0] ==  tag;
+  assign \$244  = tag_read_dout0[9] &  \$242 ;
+  assign \$246  = ~  web_reg;
+  assign \$248  = ~  main_stall;
+  assign \$24  = ~  main_stall;
+  assign \$250  = ~  main_stall;
+  assign \$252  = ~  web_reg;
+  assign \$254  = ~  main_stall;
+  assign \$256  = tag_read_dout0[8:0] ==  tag;
+  assign \$258  = tag_read_dout0[9] &  \$256 ;
+  assign \$260  = ~  web_reg;
+  assign \$262  = ~  main_stall;
+  assign \$264  = ~  web_reg;
+  assign \$266  = ~  main_stall;
+  assign \$26  = ~  main_stall;
+  assign \$28  = tag_read_dout0[8:0] ==  tag;
+  assign \$30  = tag_read_dout0[9] &  \$28 ;
+  assign \$32  = ~  main_stall;
+  assign \$34  = web_reg |  \$32 ;
+  assign \$36  = ~  main_stall;
+  assign \$38  = ~  main_stall;
+  assign \$3  = tag_read_dout0[9] &  \$1 ;
+  assign \$40  = tag_read_dout0[8:0] ==  tag;
+  assign \$42  = tag_read_dout0[9] &  \$40 ;
+  assign \$44  = ~  main_stall;
+  assign \$46  = web_reg |  \$44 ;
+  assign \$48  = ~  main_stall;
+  assign \$50  = ~  main_stall;
+  assign \$52  = tag_read_dout0[8:0] ==  tag;
+  assign \$54  = tag_read_dout0[9] &  \$52 ;
+  assign \$56  = ~  main_stall;
+  assign \$58  = web_reg |  \$56 ;
   assign \$5  = ~  main_stall;
-  assign \$61  = set ==  5'h1f;
-  assign \$63  = \$59  &  \$61 ;
-  assign \$65  = ~  csb;
-  assign \$67  = tag_read_dout0[10] &  tag_read_dout0[9];
-  assign \$69  = tag_read_dout0[8:0] ==  tag;
-  assign \$71  = tag_read_dout0[10] &  \$69 ;
-  assign \$73  = ~  web_reg;
-  assign \$75  = set ==  addr[6:2];
-  assign \$77  = \$73  &  \$75 ;
-  assign \$79  = ~  main_stall;
-  assign \$81  = ~  main_stall;
-  assign \$83  = set ==  addr[6:2];
-  assign \$85  = ~  main_stall;
-  assign \$87  = ~  main_stall;
-  assign \$8  = set +  1'h1;
-  assign \$89  = |  set;
-  assign \$91  = tag_read_dout0[8:0] ==  tag;
-  assign \$93  = tag_read_dout0[10] &  \$91 ;
-  assign \$95  = ~  main_stall;
-  assign \$97  = tag_read_dout0[8:0] ==  tag;
+  assign \$60  = ~  main_stall;
+  assign \$62  = ~  main_stall;
+  assign \$64  = tag_read_dout0[8:0] ==  tag;
+  assign \$66  = tag_read_dout0[9] &  \$64 ;
+  assign \$68  = ~  main_stall;
+  assign \$70  = web_reg |  \$68 ;
+  assign \$72  = ~  main_stall;
+  assign \$74  = ~  main_stall;
+  assign \$76  = set ==  5'h1f;
+  assign \$78  = ~  csb;
+  assign \$7  = web_reg |  \$5 ;
+  assign \$80  = tag_read_dout0[8:0] ==  tag;
+  assign \$82  = tag_read_dout0[9] &  \$80 ;
+  assign \$84  = ~  main_stall;
+  assign \$86  = web_reg |  \$84 ;
+  assign \$88  = ~  main_stall;
+  assign \$90  = ~  main_stall;
+  assign \$92  = set ==  addr[6:2];
+  assign \$94  = ~  main_stall;
+  assign \$96  = set ==  addr[6:2];
+  assign \$98  = tag_read_dout0[8:0] ==  tag;
   always @(posedge clk)
     state <= state_next;
   always @(posedge clk)
@@ -389,17 +368,23 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          ;
       4'h2:
           web_reg_next = web;
       4'h3:
-          casez (\$35 )
+          casez (\$42 )
+            1'h1:
+                casez (\$46 )
+                  1'h1:
+                      web_reg_next = web;
+                endcase
+          endcase
+      4'h7:
+          casez (\$48 )
             1'h1:
                 web_reg_next = web;
           endcase
-      4'h7:
-          casez (\$37 )
+      4'h4:
+          casez (\$50 )
             1'h1:
                 web_reg_next = web;
           endcase
@@ -415,17 +400,23 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          ;
       4'h2:
           wmask_reg_next = wmask;
       4'h3:
-          casez (\$41 )
+          casez (\$54 )
+            1'h1:
+                casez (\$58 )
+                  1'h1:
+                      wmask_reg_next = wmask;
+                endcase
+          endcase
+      4'h7:
+          casez (\$60 )
             1'h1:
                 wmask_reg_next = wmask;
           endcase
-      4'h7:
-          casez (\$43 )
+      4'h4:
+          casez (\$62 )
             1'h1:
                 wmask_reg_next = wmask;
           endcase
@@ -441,17 +432,23 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          ;
       4'h2:
           din_reg_next = din;
       4'h3:
-          casez (\$47 )
+          casez (\$66 )
+            1'h1:
+                casez (\$70 )
+                  1'h1:
+                      din_reg_next = din;
+                endcase
+          endcase
+      4'h7:
+          casez (\$72 )
             1'h1:
                 din_reg_next = din;
           endcase
-      4'h7:
-          casez (\$49 )
+      4'h4:
+          casez (\$74 )
             1'h1:
                 din_reg_next = din;
           endcase
@@ -466,66 +463,51 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     state_next = state;
     casez (state)
       4'h0:
-          casez (\$51 )
-            1'h1:
-                state_next = 4'h2;
-          endcase
-      4'h1:
-          casez (\$63 )
+          casez (\$76 )
             1'h1:
                 state_next = 4'h2;
           endcase
       4'h2:
-          casez (\$65 )
+          casez (\$78 )
             1'h1:
                 state_next = 4'h3;
           endcase
       4'h3:
         begin
-          casez (\$67 )
+          casez (main_stall)
             1'h1:
-                casez (main_stall)
-                  1'h1:
-                      state_next = 4'h4;
-                  default:
-                      state_next = 4'h5;
-                endcase
+                state_next = 4'h6;
             default:
-                casez (main_stall)
-                  1'h1:
-                      state_next = 4'h6;
-                  default:
-                      state_next = 4'h7;
-                endcase
+                state_next = 4'h7;
           endcase
-          casez (\$71 )
+          casez (\$82 )
             1'h1:
-                casez (csb)
+                casez (\$86 )
                   1'h1:
-                      state_next = 4'h2;
-                  default:
-                      casez (\$77 )
+                      casez (csb)
                         1'h1:
-                            state_next = 4'h9;
+                            state_next = 4'h2;
                         default:
                             state_next = 4'h3;
                       endcase
+                  default:
+                      state_next = 4'h4;
                 endcase
           endcase
         end
       4'h6:
-          casez (\$79 )
+          casez (\$88 )
             1'h1:
                 state_next = 4'h7;
           endcase
       4'h7:
-          casez (\$81 )
+          casez (\$90 )
             1'h1:
                 casez (csb)
                   1'h1:
                       state_next = 4'h2;
                   default:
-                      casez (\$83 )
+                      casez (\$92 )
                         1'h1:
                             state_next = 4'h9;
                         default:
@@ -534,28 +516,22 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
                 endcase
           endcase
       4'h4:
-          casez (\$85 )
+          casez (\$94 )
             1'h1:
-                state_next = 4'h5;
+                casez (csb)
+                  1'h1:
+                      state_next = 4'h2;
+                  default:
+                      casez (\$96 )
+                        1'h1:
+                            state_next = 4'h9;
+                        default:
+                            state_next = 4'h3;
+                      endcase
+                endcase
           endcase
-      4'h5:
-          casez (\$87 )
-            1'h1:
-                state_next = 4'h7;
-          endcase
-      4'h8:
-          state_next = 4'h1;
       4'h9:
           state_next = 4'h3;
-    endcase
-    casez (flush)
-      1'h1:
-          casez (\$89 )
-            1'h1:
-                state_next = 4'h1;
-            default:
-                state_next = 4'h8;
-          endcase
     endcase
     casez (rst)
       1'h1:
@@ -569,12 +545,20 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h2:
           stall = 1'h0;
       4'h3:
-          casez (\$93 )
+          casez (\$100 )
+            1'h1:
+                casez (\$104 )
+                  1'h1:
+                      stall = 1'h0;
+                endcase
+          endcase
+      4'h7:
+          casez (\$106 )
             1'h1:
                 stall = 1'h0;
           endcase
-      4'h7:
-          casez (\$95 )
+      4'h4:
+          casez (\$108 )
             1'h1:
                 stall = 1'h0;
           endcase
@@ -587,14 +571,14 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h2:
           ;
       4'h3:
-          casez (\$99 )
+          casez (\$112 )
             1'h1:
-                dout = \$101 ;
+                dout = \$114 ;
           endcase
       4'h7:
-          casez (\$107 )
+          casez (\$120 )
             1'h1:
-                dout = \$109 ;
+                dout = \$122 ;
           endcase
     endcase
   end
@@ -604,25 +588,14 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           tag_write_csb0 = 1'h0;
-      4'h1:
-          casez (\$117 )
-            1'h1:
-                tag_write_csb0 = 1'h0;
-          endcase
       4'h2:
           ;
       4'h3:
-          casez (\$121 )
-            1'h1:
-                casez (\$123 )
-                  1'h1:
-                      tag_write_csb0 = 1'h0;
-                endcase
-          endcase
+          ;
       4'h6:
           ;
       4'h7:
-          casez (\$125 )
+          casez (\$128 )
             1'h1:
                 tag_write_csb0 = 1'h0;
           endcase
@@ -634,25 +607,14 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           tag_write_addr0 = set;
-      4'h1:
-          casez (\$129 )
-            1'h1:
-                tag_write_addr0 = set;
-          endcase
       4'h2:
           ;
       4'h3:
-          casez (\$133 )
-            1'h1:
-                casez (\$135 )
-                  1'h1:
-                      tag_write_addr0 = set;
-                endcase
-          endcase
+          ;
       4'h6:
           ;
       4'h7:
-          casez (\$137 )
+          casez (\$130 )
             1'h1:
                 tag_write_addr0 = set;
           endcase
@@ -660,31 +622,20 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
   end
   always @* begin
     if (\$auto$verilog_backend.cc:2189:dump_module$8 ) begin end
-    tag_write_din0 = 11'h000;
+    tag_write_din0 = 10'h000;
     casez (state)
       4'h0:
-          tag_write_din0 = 11'h000;
-      4'h1:
-          casez (\$141 )
-            1'h1:
-                tag_write_din0 = { 2'h2, tag_read_dout0[8:0] };
-          endcase
+          tag_write_din0 = 10'h000;
       4'h2:
           ;
       4'h3:
-          casez (\$145 )
-            1'h1:
-                casez (\$147 )
-                  1'h1:
-                      tag_write_din0 = { 2'h3, tag };
-                endcase
-          endcase
+          ;
       4'h6:
           ;
       4'h7:
-          casez (\$149 )
+          casez (\$132 )
             1'h1:
-                tag_write_din0 = { 1'h1, \$151 , tag };
+                tag_write_din0 = { 1'h1, tag };
           endcase
     endcase
   end
@@ -694,14 +645,12 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           data_write_csb0 = 1'h0;
-      4'h1:
-          ;
       4'h2:
           ;
       4'h3:
-          casez (\$155 )
+          casez (\$136 )
             1'h1:
-                casez (\$157 )
+                casez (\$138 )
                   1'h1:
                       data_write_csb0 = 1'h0;
                 endcase
@@ -709,7 +658,7 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h6:
           ;
       4'h7:
-          casez (\$159 )
+          casez (\$140 )
             1'h1:
                 data_write_csb0 = 1'h0;
           endcase
@@ -721,14 +670,12 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           data_write_addr0 = set;
-      4'h1:
-          ;
       4'h2:
           ;
       4'h3:
-          casez (\$163 )
+          casez (\$144 )
             1'h1:
-                casez (\$165 )
+                casez (\$146 )
                   1'h1:
                       data_write_addr0 = set;
                 endcase
@@ -736,7 +683,7 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h6:
           ;
       4'h7:
-          casez (\$167 )
+          casez (\$148 )
             1'h1:
                 data_write_addr0 = set;
           endcase
@@ -748,14 +695,12 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           data_write_din0 = 128'h00000000000000000000000000000000;
-      4'h1:
-          ;
       4'h2:
           ;
       4'h3:
-          casez (\$171 )
+          casez (\$152 )
             1'h1:
-                casez (\$173 )
+                casez (\$154 )
                   1'h1:
                     begin
                       data_write_din0 = data_read_dout0;
@@ -843,11 +788,11 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h6:
           ;
       4'h7:
-          casez (\$175 )
+          casez (\$156 )
             1'h1:
               begin
                 data_write_din0 = main_dout;
-                casez (\$177 )
+                casez (\$158 )
                   1'h1:
                       casez (offset)
                         2'h0:
@@ -938,22 +883,17 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-        begin
-          tag_read_csb0 = 1'h0;
-          casez (\$183 )
-            1'h1:
-                tag_read_csb0 = 1'h0;
-          endcase
-        end
       4'h2:
           tag_read_csb0 = 1'h0;
       4'h3:
         begin
           tag_read_csb0 = 1'h0;
-          casez (\$187 )
+          casez (\$162 )
             1'h1:
-                tag_read_csb0 = 1'h0;
+                casez (\$166 )
+                  1'h1:
+                      tag_read_csb0 = 1'h0;
+                endcase
           endcase
         end
       4'h6:
@@ -961,22 +901,20 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h7:
         begin
           tag_read_csb0 = 1'h0;
-          casez (\$189 )
+          casez (\$168 )
             1'h1:
                 tag_read_csb0 = 1'h0;
           endcase
         end
       4'h4:
+        begin
           tag_read_csb0 = 1'h0;
-      4'h5:
-          tag_read_csb0 = 1'h0;
-      4'h8:
-          tag_read_csb0 = 1'h0;
+          casez (\$170 )
+            1'h1:
+                tag_read_csb0 = 1'h0;
+          endcase
+        end
       4'h9:
-          tag_read_csb0 = 1'h0;
-    endcase
-    casez (flush)
-      1'h1:
           tag_read_csb0 = 1'h0;
     endcase
   end
@@ -986,22 +924,17 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-        begin
-          tag_read_addr0 = set;
-          casez (\$195 )
-            1'h1:
-                tag_read_addr0 = \$198 [4:0];
-          endcase
-        end
       4'h2:
           tag_read_addr0 = addr[6:2];
       4'h3:
         begin
           tag_read_addr0 = set;
-          casez (\$202 )
+          casez (\$174 )
             1'h1:
-                tag_read_addr0 = addr[6:2];
+                casez (\$178 )
+                  1'h1:
+                      tag_read_addr0 = addr[6:2];
+                endcase
           endcase
         end
       4'h6:
@@ -1009,23 +942,21 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h7:
         begin
           tag_read_addr0 = set;
-          casez (\$204 )
+          casez (\$180 )
             1'h1:
                 tag_read_addr0 = addr[6:2];
           endcase
         end
       4'h4:
+        begin
           tag_read_addr0 = set;
-      4'h5:
-          tag_read_addr0 = set;
-      4'h8:
-          tag_read_addr0 = 5'h00;
+          casez (\$182 )
+            1'h1:
+                tag_read_addr0 = addr[6:2];
+          endcase
+        end
       4'h9:
           tag_read_addr0 = set;
-    endcase
-    casez (flush)
-      1'h1:
-          tag_read_addr0 = 5'h00;
     endcase
   end
   always @* begin
@@ -1034,22 +965,17 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-        begin
-          data_read_csb0 = 1'h0;
-          casez (\$210 )
-            1'h1:
-                data_read_csb0 = 1'h0;
-          endcase
-        end
       4'h2:
           data_read_csb0 = 1'h0;
       4'h3:
         begin
           data_read_csb0 = 1'h0;
-          casez (\$214 )
+          casez (\$186 )
             1'h1:
-                data_read_csb0 = 1'h0;
+                casez (\$190 )
+                  1'h1:
+                      data_read_csb0 = 1'h0;
+                endcase
           endcase
         end
       4'h6:
@@ -1057,22 +983,20 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h7:
         begin
           data_read_csb0 = 1'h0;
-          casez (\$216 )
+          casez (\$192 )
             1'h1:
                 data_read_csb0 = 1'h0;
           endcase
         end
       4'h4:
+        begin
           data_read_csb0 = 1'h0;
-      4'h5:
-          data_read_csb0 = 1'h0;
-      4'h8:
-          data_read_csb0 = 1'h0;
+          casez (\$194 )
+            1'h1:
+                data_read_csb0 = 1'h0;
+          endcase
+        end
       4'h9:
-          data_read_csb0 = 1'h0;
-    endcase
-    casez (flush)
-      1'h1:
           data_read_csb0 = 1'h0;
     endcase
   end
@@ -1082,22 +1006,17 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-        begin
-          data_read_addr0 = set;
-          casez (\$222 )
-            1'h1:
-                data_read_addr0 = \$225 [4:0];
-          endcase
-        end
       4'h2:
           data_read_addr0 = addr[6:2];
       4'h3:
         begin
           data_read_addr0 = set;
-          casez (\$229 )
+          casez (\$198 )
             1'h1:
-                data_read_addr0 = addr[6:2];
+                casez (\$202 )
+                  1'h1:
+                      data_read_addr0 = addr[6:2];
+                endcase
           endcase
         end
       4'h6:
@@ -1105,23 +1024,21 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
       4'h7:
         begin
           data_read_addr0 = set;
-          casez (\$231 )
+          casez (\$204 )
             1'h1:
                 data_read_addr0 = addr[6:2];
           endcase
         end
       4'h4:
+        begin
           data_read_addr0 = set;
-      4'h5:
-          data_read_addr0 = set;
-      4'h8:
-          data_read_addr0 = 5'h00;
+          casez (\$206 )
+            1'h1:
+                data_read_addr0 = addr[6:2];
+          endcase
+        end
       4'h9:
           data_read_addr0 = set;
-    endcase
-    casez (flush)
-      1'h1:
-          data_read_addr0 = 5'h00;
     endcase
   end
   always @* begin
@@ -1130,43 +1047,40 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          casez (\$235 )
-            1'h1:
-                main_csb = 1'h0;
-          endcase
       4'h2:
           ;
       4'h3:
         begin
-          casez (\$237 )
+          casez (\$208 )
             1'h1:
-                casez (\$239 )
+                main_csb = 1'h0;
+          endcase
+          casez (\$212 )
+            1'h1:
+              begin
+                main_csb = 1'h1;
+                casez (\$214 )
                   1'h1:
                       main_csb = 1'h0;
-                  default:
-                      main_csb = 1'h0;
                 endcase
-          endcase
-          casez (\$243 )
-            1'h1:
-                main_csb = 1'h1;
+              end
           endcase
         end
       4'h6:
-          casez (\$245 )
+          casez (\$216 )
             1'h1:
                 main_csb = 1'h0;
           endcase
       4'h7:
-          ;
-      4'h4:
-          casez (\$247 )
+          casez (\$218 )
             1'h1:
-                main_csb = 1'h0;
+                casez (\$220 )
+                  1'h1:
+                      main_csb = 1'h0;
+                endcase
           endcase
-      4'h5:
-          casez (\$249 )
+      4'h4:
+          casez (\$222 )
             1'h1:
                 main_csb = 1'h0;
           endcase
@@ -1178,39 +1092,39 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          casez (\$253 )
-            1'h1:
-                main_web = 1'h0;
-          endcase
       4'h2:
           ;
       4'h3:
-          casez (\$255 )
+        begin
+          casez (\$224 )
             1'h1:
-                casez (\$257 )
+                main_web = 1'h1;
+          endcase
+          casez (\$228 )
+            1'h1:
+                casez (\$230 )
                   1'h1:
                       main_web = 1'h0;
-                  default:
-                      main_web = 1'h1;
                 endcase
           endcase
+        end
       4'h6:
-          casez (\$259 )
+          casez (\$232 )
             1'h1:
                 main_web = 1'h1;
           endcase
       4'h7:
-          ;
+          casez (\$234 )
+            1'h1:
+                casez (\$236 )
+                  1'h1:
+                      main_web = 1'h0;
+                endcase
+          endcase
       4'h4:
-          casez (\$261 )
+          casez (\$238 )
             1'h1:
                 main_web = 1'h0;
-          endcase
-      4'h5:
-          casez (\$263 )
-            1'h1:
-                main_web = 1'h1;
           endcase
     endcase
   end
@@ -1220,39 +1134,39 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          casez (\$267 )
-            1'h1:
-                main_addr = { tag_read_dout0[8:0], set };
-          endcase
       4'h2:
           ;
       4'h3:
-          casez (\$269 )
+        begin
+          casez (\$240 )
             1'h1:
-                casez (\$271 )
+                main_addr = { tag, set };
+          endcase
+          casez (\$244 )
+            1'h1:
+                casez (\$246 )
                   1'h1:
-                      main_addr = { tag_read_dout0[8:0], set };
-                  default:
                       main_addr = { tag, set };
                 endcase
           endcase
+        end
       4'h6:
-          casez (\$273 )
+          casez (\$248 )
             1'h1:
                 main_addr = { tag, set };
           endcase
       4'h7:
-          ;
+          casez (\$250 )
+            1'h1:
+                casez (\$252 )
+                  1'h1:
+                      main_addr = { tag, set };
+                endcase
+          endcase
       4'h4:
-          casez (\$275 )
+          casez (\$254 )
             1'h1:
                 main_addr = { tag_read_dout0[8:0], set };
-          endcase
-      4'h5:
-          casez (\$277 )
-            1'h1:
-                main_addr = { tag, set };
           endcase
     endcase
   end
@@ -1262,29 +1176,270 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          casez (\$281 )
-            1'h1:
-                main_din = data_read_dout0;
-          endcase
       4'h2:
           ;
       4'h3:
-          casez (\$283 )
+          casez (\$258 )
             1'h1:
-                casez (\$285 )
+                casez (\$260 )
                   1'h1:
+                    begin
                       main_din = data_read_dout0;
+                      casez (offset)
+                        2'h0:
+                          begin
+                            casez (wmask_reg[0])
+                              1'h1:
+                                  main_din[7:0] = din_reg[7:0];
+                            endcase
+                            casez (wmask_reg[1])
+                              1'h1:
+                                  main_din[15:8] = din_reg[15:8];
+                            endcase
+                            casez (wmask_reg[2])
+                              1'h1:
+                                  main_din[23:16] = din_reg[23:16];
+                            endcase
+                            casez (wmask_reg[3])
+                              1'h1:
+                                  main_din[31:24] = din_reg[31:24];
+                            endcase
+                          end
+                        2'h1:
+                          begin
+                            casez (wmask_reg[0])
+                              1'h1:
+                                  main_din[39:32] = din_reg[7:0];
+                            endcase
+                            casez (wmask_reg[1])
+                              1'h1:
+                                  main_din[47:40] = din_reg[15:8];
+                            endcase
+                            casez (wmask_reg[2])
+                              1'h1:
+                                  main_din[55:48] = din_reg[23:16];
+                            endcase
+                            casez (wmask_reg[3])
+                              1'h1:
+                                  main_din[63:56] = din_reg[31:24];
+                            endcase
+                          end
+                        2'h2:
+                          begin
+                            casez (wmask_reg[0])
+                              1'h1:
+                                  main_din[71:64] = din_reg[7:0];
+                            endcase
+                            casez (wmask_reg[1])
+                              1'h1:
+                                  main_din[79:72] = din_reg[15:8];
+                            endcase
+                            casez (wmask_reg[2])
+                              1'h1:
+                                  main_din[87:80] = din_reg[23:16];
+                            endcase
+                            casez (wmask_reg[3])
+                              1'h1:
+                                  main_din[95:88] = din_reg[31:24];
+                            endcase
+                          end
+                        2'h3:
+                          begin
+                            casez (wmask_reg[0])
+                              1'h1:
+                                  main_din[103:96] = din_reg[7:0];
+                            endcase
+                            casez (wmask_reg[1])
+                              1'h1:
+                                  main_din[111:104] = din_reg[15:8];
+                            endcase
+                            casez (wmask_reg[2])
+                              1'h1:
+                                  main_din[119:112] = din_reg[23:16];
+                            endcase
+                            casez (wmask_reg[3])
+                              1'h1:
+                                  main_din[127:120] = din_reg[31:24];
+                            endcase
+                          end
+                      endcase
+                    end
                 endcase
           endcase
       4'h6:
           ;
       4'h7:
-          ;
-      4'h4:
-          casez (\$287 )
+          casez (\$262 )
             1'h1:
+                casez (\$264 )
+                  1'h1:
+                    begin
+                      main_din = main_dout;
+                      casez (offset)
+                        2'h0:
+                          begin
+                            casez (wmask_reg[0])
+                              1'h1:
+                                  main_din[7:0] = din_reg[7:0];
+                            endcase
+                            casez (wmask_reg[1])
+                              1'h1:
+                                  main_din[15:8] = din_reg[15:8];
+                            endcase
+                            casez (wmask_reg[2])
+                              1'h1:
+                                  main_din[23:16] = din_reg[23:16];
+                            endcase
+                            casez (wmask_reg[3])
+                              1'h1:
+                                  main_din[31:24] = din_reg[31:24];
+                            endcase
+                          end
+                        2'h1:
+                          begin
+                            casez (wmask_reg[0])
+                              1'h1:
+                                  main_din[39:32] = din_reg[7:0];
+                            endcase
+                            casez (wmask_reg[1])
+                              1'h1:
+                                  main_din[47:40] = din_reg[15:8];
+                            endcase
+                            casez (wmask_reg[2])
+                              1'h1:
+                                  main_din[55:48] = din_reg[23:16];
+                            endcase
+                            casez (wmask_reg[3])
+                              1'h1:
+                                  main_din[63:56] = din_reg[31:24];
+                            endcase
+                          end
+                        2'h2:
+                          begin
+                            casez (wmask_reg[0])
+                              1'h1:
+                                  main_din[71:64] = din_reg[7:0];
+                            endcase
+                            casez (wmask_reg[1])
+                              1'h1:
+                                  main_din[79:72] = din_reg[15:8];
+                            endcase
+                            casez (wmask_reg[2])
+                              1'h1:
+                                  main_din[87:80] = din_reg[23:16];
+                            endcase
+                            casez (wmask_reg[3])
+                              1'h1:
+                                  main_din[95:88] = din_reg[31:24];
+                            endcase
+                          end
+                        2'h3:
+                          begin
+                            casez (wmask_reg[0])
+                              1'h1:
+                                  main_din[103:96] = din_reg[7:0];
+                            endcase
+                            casez (wmask_reg[1])
+                              1'h1:
+                                  main_din[111:104] = din_reg[15:8];
+                            endcase
+                            casez (wmask_reg[2])
+                              1'h1:
+                                  main_din[119:112] = din_reg[23:16];
+                            endcase
+                            casez (wmask_reg[3])
+                              1'h1:
+                                  main_din[127:120] = din_reg[31:24];
+                            endcase
+                          end
+                      endcase
+                    end
+                endcase
+          endcase
+      4'h4:
+          casez (\$266 )
+            1'h1:
+              begin
                 main_din = data_read_dout0;
+                casez (offset)
+                  2'h0:
+                    begin
+                      casez (wmask_reg[0])
+                        1'h1:
+                            main_din[7:0] = din_reg[7:0];
+                      endcase
+                      casez (wmask_reg[1])
+                        1'h1:
+                            main_din[15:8] = din_reg[15:8];
+                      endcase
+                      casez (wmask_reg[2])
+                        1'h1:
+                            main_din[23:16] = din_reg[23:16];
+                      endcase
+                      casez (wmask_reg[3])
+                        1'h1:
+                            main_din[31:24] = din_reg[31:24];
+                      endcase
+                    end
+                  2'h1:
+                    begin
+                      casez (wmask_reg[0])
+                        1'h1:
+                            main_din[39:32] = din_reg[7:0];
+                      endcase
+                      casez (wmask_reg[1])
+                        1'h1:
+                            main_din[47:40] = din_reg[15:8];
+                      endcase
+                      casez (wmask_reg[2])
+                        1'h1:
+                            main_din[55:48] = din_reg[23:16];
+                      endcase
+                      casez (wmask_reg[3])
+                        1'h1:
+                            main_din[63:56] = din_reg[31:24];
+                      endcase
+                    end
+                  2'h2:
+                    begin
+                      casez (wmask_reg[0])
+                        1'h1:
+                            main_din[71:64] = din_reg[7:0];
+                      endcase
+                      casez (wmask_reg[1])
+                        1'h1:
+                            main_din[79:72] = din_reg[15:8];
+                      endcase
+                      casez (wmask_reg[2])
+                        1'h1:
+                            main_din[87:80] = din_reg[23:16];
+                      endcase
+                      casez (wmask_reg[3])
+                        1'h1:
+                            main_din[95:88] = din_reg[31:24];
+                      endcase
+                    end
+                  2'h3:
+                    begin
+                      casez (wmask_reg[0])
+                        1'h1:
+                            main_din[103:96] = din_reg[7:0];
+                      endcase
+                      casez (wmask_reg[1])
+                        1'h1:
+                            main_din[111:104] = din_reg[15:8];
+                      endcase
+                      casez (wmask_reg[2])
+                        1'h1:
+                            main_din[119:112] = din_reg[23:16];
+                      endcase
+                      casez (wmask_reg[3])
+                        1'h1:
+                            main_din[127:120] = din_reg[31:24];
+                      endcase
+                    end
+                endcase
+              end
           endcase
     endcase
   end
@@ -1294,17 +1449,23 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          ;
       4'h2:
           tag_next = addr[15:7];
       4'h3:
           casez (\$3 )
             1'h1:
-                tag_next = addr[15:7];
+                casez (\$7 )
+                  1'h1:
+                      tag_next = addr[15:7];
+                endcase
           endcase
       4'h7:
-          casez (\$5 )
+          casez (\$9 )
+            1'h1:
+                tag_next = addr[15:7];
+          endcase
+      4'h4:
+          casez (\$11 )
             1'h1:
                 tag_next = addr[15:7];
           endcase
@@ -1319,28 +1480,27 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     set_next = set;
     casez (state)
       4'h0:
-          set_next = \$8 [4:0];
-      4'h1:
-          casez (\$16 )
-            1'h1:
-                set_next = \$19 [4:0];
-          endcase
+          set_next = \$14 [4:0];
       4'h2:
           set_next = addr[6:2];
       4'h3:
-          casez (\$23 )
+          casez (\$18 )
             1'h1:
-                set_next = addr[6:2];
+                casez (\$22 )
+                  1'h1:
+                      set_next = addr[6:2];
+                endcase
           endcase
       4'h7:
-          casez (\$25 )
+          casez (\$24 )
             1'h1:
                 set_next = addr[6:2];
           endcase
-    endcase
-    casez (flush)
-      1'h1:
-          set_next = 5'h00;
+      4'h4:
+          casez (\$26 )
+            1'h1:
+                set_next = addr[6:2];
+          endcase
     endcase
     casez (rst)
       1'h1:
@@ -1353,17 +1513,23 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
     casez (state)
       4'h0:
           ;
-      4'h1:
-          ;
       4'h2:
           offset_next = addr[1:0];
       4'h3:
-          casez (\$29 )
+          casez (\$30 )
+            1'h1:
+                casez (\$34 )
+                  1'h1:
+                      offset_next = addr[1:0];
+                endcase
+          endcase
+      4'h7:
+          casez (\$36 )
             1'h1:
                 offset_next = addr[1:0];
           endcase
-      4'h7:
-          casez (\$31 )
+      4'h4:
+          casez (\$38 )
             1'h1:
                 offset_next = addr[1:0];
           endcase
@@ -1373,10 +1539,5 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush
           offset_next = 2'h0;
     endcase
   end
-  assign \$7  = \$8 ;
-  assign \$18  = \$19 ;
-  assign \$197  = \$198 ;
-  assign \$224  = \$225 ;
-  assign \$16  = \$14 ;
-  assign \$59  = \$57 ;
+  assign \$13  = \$14 ;
 endmodule

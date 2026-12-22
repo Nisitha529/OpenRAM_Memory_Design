@@ -1,6 +1,6 @@
 #!/bin/bash
 # Simulation runner.
-#   sim/run.sh l1d              unit test: random traffic into L1D + DRAM
+#   sim/run.sh l1d              unit test: random traffic into L1D + DRAM (write-through)
 #   sim/run.sh divider          unit test: random divides, some dropped halfway
 #   sim/run.sh params           the core's parameters: unit test at 32 and 64 bits, a program on a
 #                               core with other values, and the values that must stop the build
@@ -31,7 +31,7 @@
 #   MAX_CYCLES=<n> simulation timeout (default 500000)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
 # <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap,
-# test_atomic).
+# test_atomic, test_fencei).
 set -e
 cd "$(dirname "$0")"
 ROOT=..
@@ -237,7 +237,7 @@ run_spike() {  # [program | suite | suite/test] ...
   need_spike "SPIKE   " || return 1
   T=riscv-tests; sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
   list=""
-  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic rv32ui rv32um rv32ua rv32mi}; do
+  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei rv32ui rv32um rv32ua rv32mi}; do
     if [ -f $ROOT/sw/$arg.S ]; then build_prog $arg; list="$list $arg"
     elif [ -d $T/isa/${arg%%/*} ]; then
       make -s -j "$(nproc)" -C $T SUITES="${arg%%/*}" >/dev/null
@@ -387,7 +387,7 @@ case "$1" in
     run_l1d     || bad="$bad l1d"
     run_divider || bad="$bad divider"
     run_params  || bad="$bad params"
-    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic; do
+    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei; do
       run_prog ideal  $p || bad="$bad $p(ideal)"
       run_prog cached $p || bad="$bad $p(cached)"
       if diff -q $BUILD/${p}_ideal.regs $BUILD/${p}_cached.regs >/dev/null; then

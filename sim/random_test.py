@@ -11,8 +11,9 @@ sim/run.sh random 1 <seed>. The files of failing programs stay in sim/build/rand
 What the programs do: arithmetic, multiply and divide with a few registers used again
 and again (forwarding, stalls), loads and stores of all sizes at addresses that collide
 in the caches, atomics, forward branches and jumps, a loop around everything, ecall and
-ebreak, CSR reads and writes, illegal instructions, and misaligned loads, stores, atomics
-and jumps. A handler returns behind every trap. At the end every program stores its
+ebreak, CSR reads and writes, illegal instructions, misaligned loads, stores, atomics
+and jumps, and code that the program writes itself and runs after fence.i. A handler
+returns behind every trap. At the end every program stores its
 registers and reads back all its data, so that a wrong store anywhere shows up.
 What they avoid, because the core and Spike may differ there: addresses outside the
 memory, and reading the cycle counter.
@@ -32,6 +33,7 @@ OUT = "random"                              # in sim/build
 
 BASES = {8: 0x20400, 9: 0x20C00, 18: 0x22400, 19: 0x28800}     # x8 x9 x18 x19: data areas
 REACH = 1024                                # no access is further from its base than this
+CODE = 0x18000                              # where programs write code (16 slots of 32 bytes)
 LOOP, ADDR = 25, 1                          # loop counter, scratch address
 HANDLER = (4, 26, 27)                       # used by the trap handler
 FREE = [r for r in range(2, 32) if r not in BASES and r not in HANDLER and r not in (LOOP, ADDR)]
@@ -139,8 +141,30 @@ def program(seed, length=350):
             if word >> 7 & 31 in FREE:
                 return ".word 0x%08x" % word
 
+    def code():
+        # write a routine with sw / sh / sb, fence.i, call it. The same slots are used again
+        # and again, so the L1I often holds an old version that fence.i must throw away.
+        rd, rs = r.choice(FREE), r.choice(FREE)
+        op = r.choice([0x13, 0x13, 0x33])            # addi, or an ALU operation
+        if op == 0x13:
+            word = (r.randint(-2048, 2047) & 0xFFF) << 20 | rs << 15 | r.choice([0, 4, 7]) << 12 | rd << 7 | 0x13
+        else:
+            word = r.choice([0, 0x20]) << 25 | r.choice(FREE) << 20 | rs << 15 | r.choice([0, 7]) << 12 | rd << 7 | 0x33
+        slot = CODE + 32 * r.randrange(16)
+        out = ["li x5, 0x%x" % slot]
+        if r.random() < 0.7:
+            out += ["li x6, 0x%x" % word, "sw x6, 0(x5)"]
+        else:                               # in pieces
+            out += ["li x6, 0x%x" % (word & 0xFFFF), "sh x6, 0(x5)",
+                    "li x6, 0x%x" % (word >> 16 & 0xFF), "sb x6, 2(x5)",
+                    "li x6, 0x%x" % (word >> 24), "sb x6, 3(x5)"]
+        out += ["li x6, 0x00008067", "sw x6, 4(x5)", "fence.i", "jalr x1, 0(x5)"]
+        return out
+
     def step():
         k = r.random()
+        if k < 0.015:
+            return code()
         if k < 0.34:
             return [alu()]
         if k < 0.37:

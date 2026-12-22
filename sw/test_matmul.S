@@ -5,7 +5,7 @@
 //   2. software product into CREF (shift-add multiply, 64-bit accumulate),
 //      timed with the SYSCTRL cycle counter
 //   3. fill C with a marker through the cache, so L1D holds stale lines of C
-//   4. accelerator: flush L1D, start a DMA job, poll done, invalidate L1D,
+//   4. accelerator: flush L1D (no effect now), start a DMA job, poll done, invalidate L1D,
 //      timed the same way
 //   5. compare C with CREF word by word (backwards)
 // Cycle counts go to the perf slots: Perf[2n] software, Perf[2n+1] accelerator.
@@ -70,8 +70,8 @@ run_test:
   lw   s7, 4(s5)                  // end of software
 
   // ---- 3. marker in C (2*M*P words + one padding line) ----
-  // Written through the L1D just before the job, so the L1D holds stale
-  // (dirty, then clean after the flush) copies of C when the job ends.
+  // Written through the L1D just before the job, so the L1D holds stale copies of C
+  // when the job ends.
   mv   a0, s0
   mv   a1, s2
   jal  t5, mul16
@@ -99,7 +99,7 @@ run_test:
   or   t0, t0, t1
   or   t0, t0, s0
   sw   t0, 8(s8)
-  li   t0, 1                      // flush L1D: A, B (and C markers) reach the L2
+  li   t0, 1                      // flush L1D: no effect since the L1D is write-through
   sw   t0, 0(s5)
 2:lw   t0, 0(s5)
   bnez t0, 2b

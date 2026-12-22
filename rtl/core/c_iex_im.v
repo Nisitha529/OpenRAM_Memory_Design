@@ -16,6 +16,7 @@ module c_iex_im(
   input             lre,
   input             sce,
   input       [4:0] funct5e,  // which amo
+  input             fenceie,  // fence.i
   output reg        regwritem,
   output reg        memwritem,
   output reg  [1:0] resultsrcm,
@@ -28,7 +29,8 @@ module c_iex_im(
   output reg        amom,
   output reg        lrm,
   output reg        scm,
-  output reg  [4:0] funct5m
+  output reg  [4:0] funct5m,
+  output reg        fenceim
 );
 
   always @(posedge clk or posedge reset) begin
@@ -46,6 +48,7 @@ module c_iex_im(
       lrm         <= 0;
       scm         <= 0;
       funct5m     <= 0;
+      fenceim     <= 0;
     end
     else if (enable && clear) begin
       regwritem   <= 0;
@@ -61,6 +64,7 @@ module c_iex_im(
       lrm         <= 0;
       scm         <= 0;
       funct5m     <= 0;
+      fenceim     <= 0;
     end
     else if (enable) begin
       regwritem   <= regwritee;
@@ -76,6 +80,7 @@ module c_iex_im(
       lrm         <= lre;
       scm         <= sce;
       funct5m     <= funct5e;
+      fenceim     <= fenceie;
     end
   end
 

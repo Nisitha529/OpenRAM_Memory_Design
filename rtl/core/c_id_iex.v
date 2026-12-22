@@ -15,6 +15,7 @@ module c_id_iex(
   input              lrd,
   input              scd,
   input       [4:0]  funct5d,    // which amo
+  input              fenceid,    // fence.i
   input       [2:0]  funct3d,    // branch type in decode
   input              regwrited,
   input              memwrited,
@@ -44,6 +45,7 @@ module c_id_iex(
   output reg         lre,
   output reg         sce,
   output reg  [4:0]  funct5e,
+  output reg         fenceie,
   output reg  [2:0]  funct3e     // branch type in execute
 );
 
@@ -69,6 +71,7 @@ module c_id_iex(
       lre          <= 0;
       sce          <= 0;
       funct5e      <= 0;
+      fenceie      <= 0;
       funct3e      <= 0;
     end
     else if (enable && clear) begin
@@ -92,6 +95,7 @@ module c_id_iex(
       lre          <= 0;
       sce          <= 0;
       funct5e      <= 0;
+      fenceie      <= 0;
       funct3e      <= 0;
     end
     else if (enable) begin
@@ -115,6 +119,7 @@ module c_id_iex(
       lre          <= lrd;
       sce          <= scd;
       funct5e      <= funct5d;
+      fenceie      <= fenceid;
       funct3e      <= funct3d;
     end
   end

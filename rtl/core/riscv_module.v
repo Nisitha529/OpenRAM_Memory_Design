@@ -31,12 +31,17 @@
     Memory always returns the aligned word; the core picks and extends the
     byte or half-word itself. Misaligned accesses trap.
 
+  fence.i commits in the memory stage like a CSR write: everything behind it is
+  fetched again, and fencei tells the SoC to empty the instruction cache first.
+
   CACHE: extra ports for synchronous memories / caches (answer one cycle later).
     freeze        - hold the whole pipeline (a cache has not answered yet)
     imem_addr     - fetch address for the next cycle; instrf must hold its
                     instruction in the next cycle
     dreq_*        - data request for the next cycle; readdatam must hold the
                     load result in the next cycle
+    fencei        - a fence.i commits: empty the instruction cache, and start no
+                    fetch in this cycle (the next one is for the new path)
   With freeze = 0 and the original combinational imem/dmem (pcf, aluresultm,
   memwritem ports) the core behaves exactly as before.
 
@@ -87,6 +92,7 @@ module riscv_module #(
   output [DATA_WIDTH-1:0] dreq_addr,
   output [DATA_WIDTH-1:0] dreq_wdata,
   output [DATA_WIDTH/8-1:0] dreq_wmask,
+  output        fencei,
   // trace port (trace.v); all zero without EN_TRACE
   output trace_valid,
   output [DATA_WIDTH-1:0] trace_pc,
@@ -258,7 +264,8 @@ module riscv_module #(
     .amom          (amom),
     .lrm           (lrm),
     .scm           (scm),
-    .funct5m       (funct5m)
+    .funct5m       (funct5m),
+    .fencei_now    (fencei)
   );
 
   hazardunit hazardunit_01 (

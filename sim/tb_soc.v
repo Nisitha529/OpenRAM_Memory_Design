@@ -103,6 +103,9 @@ module tb_soc #(
     .freeze(freeze), .imem_addr(), .memreadm(memreadm),
     .dreq_we(), .dreq_re(), .dreq_addr(), .dreq_wdata(), .dreq_wmask()
 `ifndef GL
+    , .fencei()
+`endif
+`ifndef GL
     , .trace_valid(trace_valid), .trace_pc(trace_pc), .trace_insn(trace_insn), .trace_trap(trace_trap), .trace_cause(trace_cause),
     .trace_tval(trace_tval), .trace_rd(trace_rd), .trace_rd_data(trace_rd_data), .trace_load(trace_load),
     .trace_store(trace_store), .trace_addr(trace_addr), .trace_mask(trace_mask), .trace_store_data(trace_store_data)
@@ -311,7 +314,7 @@ module tb_soc #(
     $display("Loads   : %0d   Stores: %0d", loads, stores);
 
 `ifndef IDEAL
-    $display("L1I misses: %0d | L1D misses: %0d, write-backs: %0d | L2 misses: %0d, write-backs: %0d",
+    $display("L1I misses: %0d | L1D misses: %0d, writes to L2: %0d | L2 misses: %0d, write-backs: %0d",
              l1i_miss, l1d_miss, l1d_wb, l2_miss, l2_wb);
     if (dma_rd || dma_wr)
       $display("DMA     : %0d line reads, %0d line writes", dma_rd, dma_wr);

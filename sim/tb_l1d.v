@@ -2,7 +2,10 @@
 //
 // Checks:
 //   1. Every read returns the value a flat "golden" memory says it should.
-//   2. After a flush, DRAM holds all written data (i.e. write-back works).
+//   2. Write-through: the cache answers a write in the very cycle DRAM accepts it, so one
+//      clock edge later DRAM holds it.
+//   3. Invalidating the cache (a reset in the middle of the traffic) loses nothing.
+//   4. At the end DRAM holds every written byte, without any flush.
 // Writes use random byte masks (wmask), plus some full-word writes.
 // Also reports hit/miss counts (a request with no stall cycles is a hit).
 `timescale 1ns/1ps
@@ -17,7 +20,7 @@ module tb_l1d;
   localparam CLK_HALF = 5;
 
   reg clk = 1;
-  reg rst = 0, flush = 0;
+  reg rst = 0;
   reg cache_csb = 1, cache_web = 1;
   reg  [ADDR_W-1:0] cache_addr = 0;
   reg  [WORD_W-1:0] cache_din  = 0;
@@ -32,7 +35,7 @@ module tb_l1d;
   always #(CLK_HALF) clk = ~clk;
 
   l1d dut (
-    .clk(clk), .rst(rst), .flush(flush),
+    .clk(clk), .rst(rst),
     .csb(cache_csb), .web(cache_web), .addr(cache_addr),
     .din(cache_din), .wmask(cache_wmask), .dout(cache_dout), .stall(cache_stall),
     .main_csb(dram_csb), .main_web(dram_web), .main_addr(dram_addr),
@@ -47,7 +50,7 @@ module tb_l1d;
   // Golden reference: what memory *should* contain, word by word
   reg [WORD_W-1:0] golden [0:(1<<ADDR_W)-1];
 
-  integer i, n, stalls, errors = 0, hits = 0, misses = 0, reads = 0, writes = 0;
+  integer i, n, stalls, errors = 0, hits = 0, misses = 0, reads = 0, writes = 0, resets = 0;
   reg [ADDR_W-1:0] a;
   reg [TAG_W-1:0]  t;
   reg [SET_W-1:0]  s;
@@ -55,6 +58,18 @@ module tb_l1d;
   reg [WORD_W-1:0] d;
   reg [3:0]        m;
   reg is_write;
+
+  // DRAM must hold the word the golden model has
+  task check_dram(input [ADDR_W-1:0] addr, input [8*12-1:0] when);
+    begin
+      if (mem.memory[addr[ADDR_W-1:OFF_W]][addr[OFF_W-1:0]*WORD_W +: WORD_W] !== golden[addr]) begin
+        if (errors < 10)
+          $display("DRAM MISMATCH %0s: addr=%h expected=%h DRAM=%h", when, addr, golden[addr],
+                   mem.memory[addr[ADDR_W-1:OFF_W]][addr[OFF_W-1:0]*WORD_W +: WORD_W]);
+        errors = errors + 1;
+      end
+    end
+  endtask
 
   // Wait out stall cycles; returns number of stalled cycles
   task wait_stall(output integer cycles);
@@ -114,32 +129,35 @@ module tb_l1d;
         access(1, a, d, m);
         for (n = 0; n < 4; n = n + 1)
           if (m[n]) golden[a][n*8 +: 8] = d[n*8 +: 8];
+        cache_csb = 1;                    // no new request at the edge where DRAM takes the write
+        #(CLK_HALF * 2);
+        check_dram(a, "after write");
         writes = writes + 1;
       end else begin
         access(0, a, 0, 4'hf);
         reads = reads + 1;
       end
+      // now and then invalidate the whole cache: with write-through nothing is lost
+      if (i % 500 == 250) begin
+        cache_csb = 1;
+        rst = 1; #(CLK_HALF * 2); rst = 0;
+        wait_stall(stalls);
+        resets = resets + 1;
+      end
     end
 
-    // Flush: dirty lines must be written back to DRAM
+    // No flush: DRAM must already hold everything
     cache_csb = 1;
-    flush = 1; #(CLK_HALF * 2); flush = 0;
-    wait_stall(stalls);
     #(CLK_HALF * 2 * 5);
-    $display("Flush done after %0d stall cycles", stalls);
-
-    for (i = 0; i < (1 << LADDR_W); i = i + 1)
-      for (n = 0; n < WORDS; n = n + 1)
-        if (mem.memory[i][n*WORD_W +: WORD_W] !== golden[{i[LADDR_W-1:0], n[OFF_W-1:0]}]) begin
-          if (errors < 10)
-            $display("DRAM MISMATCH after flush line=%h word=%0d", i, n);
-          errors = errors + 1;
-        end
+    for (i = 0; i < (1 << ADDR_W); i = i + 1)
+      check_dram(i[ADDR_W-1:0], "at the end");
 
     $display("--------------------------------------------");
     $display("Requests: %0d (%0d reads, %0d writes)", NUM_OPS, reads, writes);
-    $display("Hits: %0d  Misses: %0d  Hit rate: %0d%%", hits, misses, hits * 100 / NUM_OPS);
-    if (errors == 0) $display("PASS: all reads correct and DRAM consistent after flush");
+    $display("Hits: %0d  Misses: %0d  Hit rate: %0d%%  (a write that goes on to DRAM counts as a miss)",
+             hits, misses, hits * 100 / NUM_OPS);
+    $display("Cache invalidated %0d times in between", resets);
+    if (errors == 0) $display("PASS: all reads correct, DRAM up to date after every write, no flush needed");
     else             $display("FAIL: %0d errors", errors);
     $display("--------------------------------------------");
     $finish;

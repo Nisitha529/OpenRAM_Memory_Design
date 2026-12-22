@@ -2,7 +2,7 @@
 //
 //            imem_addr / instrf              dreq_* / readdatam
 //   core  ───────────────────►  L1I      ───────────────────►  L1D
-//                               (512 B, direct, read-only)     (512 B, direct, write-back)
+//                               (512 B, direct, read-only)     (512 B, direct, write-through)
 //                                 │ main port (128-bit lines)    │
 //                                 │                              │       ┌──────────────┐
 //                                 │                 core MMIO ───┼──────►│ matmul_accel │
@@ -21,9 +21,9 @@
 // Address map (byte addresses):
 //   0x0000_0000 - 0x0003_FFFF  memory through the caches (addr[17:2]: 256 KB)
 //   0x4000_0000 - 0x4000_1FFF  matmul_accel registers and buffers (not cached)
-//   0x4001_0000                SYSCTRL  write bit 0: flush L1D (write dirty lines
-//                                       back), bit 1: invalidate L1D (drop all
-//                                       lines); read bit 0: busy
+//   0x4001_0000                SYSCTRL  write bit 1: invalidate L1D (drop all
+//                                       lines); read bit 0: busy. Bit 0 (flush) is
+//                                       accepted and does nothing: see below
 //   0x4001_0004                CYCLES   free-running cycle counter (read)
 // Memory-mapped accesses: SYSCTRL answers in the next cycle; the accelerator's
 // requests are registered first, so its reads take one extra (frozen) cycle.
@@ -31,9 +31,15 @@
 // memory-mapped devices ignore the mask: use only lw / sw on them (an sb / sh
 // would write its byte or half-word copied into every lane of the word).
 //
-// The accelerator's DMA reads and writes at the L2, below the L1D. Software
-// keeps them coherent: flush L1D before a DMA job (A and B may still be dirty
-// in L1D), invalidate L1D after it (L1D may hold stale copies of C).
+// The L1D is write-through: every store also goes to the L2 before the core moves on,
+// so the L2 always holds the latest data. Instruction fetch (fence.i) and the
+// accelerator's DMA, which both read below the L1D, therefore never see old data, and
+// the L1D never needs flushing. After a DMA job software must still invalidate the L1D,
+// which may hold old copies of C.
+//
+// fence.i: in the cycle the core reports it, no fetch is started, so the L1I is idle and
+// has nothing on its way from the L2. In the next cycle a reset pulse makes it clear its
+// tags (one row per cycle, while it stalls); then the core fetches again.
 //
 // The parameters go to the core unchanged (see riscv_module.v). RESET_PC and
 // MTVEC_RESET must lie inside the memory above.
@@ -52,7 +58,7 @@ module riscv_soc #(
 
   // Write dirty lines back (pulse; wait for l1d_busy / l2_busy to drop).
   // The busy flags are registered: they follow the cache stall one cycle late.
-  input          l1d_flush,
+  input          l1d_flush,     // no effect: the L1D is write-through
   input          l2_flush,
   output reg     l1d_busy,
   output reg     l2_busy,
@@ -83,11 +89,13 @@ module riscv_soc #(
   wire [3:0]  dreq_wmask, wmaskm;
   wire        dreq_we, dreq_re, memwritem, memreadm;
   wire        freeze;
+  wire        fencei;
   // Trace port of the core. It stays inside the chip; testbenches read these wires.
   wire        trace_valid, trace_trap, trace_load, trace_store;
   wire [31:0] trace_pc, trace_insn, trace_tval, trace_rd_data, trace_addr, trace_store_data;
   wire [4:0]  trace_rd;
   wire [3:0]  trace_cause, trace_mask;
+  wire        unused_flush = &{1'b0, l1d_flush};    // nothing to flush (write-through)
   wire        unused_trace = &{1'b0, trace_valid, trace_trap, trace_load, trace_store, trace_pc, trace_insn,
                                trace_tval, trace_rd_data, trace_addr, trace_store_data, trace_rd, trace_cause, trace_mask};
 
@@ -123,6 +131,7 @@ module riscv_soc #(
     .dreq_wdata  (dreq_wdata),
     .dreq_wmask  (dreq_wmask)
 `ifndef GL
+    , .fencei    (fencei)
     , .trace_valid (trace_valid)
     , .trace_pc (trace_pc)
     , .trace_insn (trace_insn)
@@ -138,6 +147,9 @@ module riscv_soc #(
     , .trace_store_data (trace_store_data)
 `endif
   );
+`ifdef GL
+  assign fencei = 1'b0;
+`endif
 
   // ---------------- address decode ----------------
   // dreq_* is the access entering the memory stage at the next edge;
@@ -147,7 +159,8 @@ module riscv_soc #(
   wire mem_is_mmio = (aluresultm[31:28] == 4'h4);
 
   // ---------------- L1 instruction cache ----------------
-  wire        i_csb = rst_sync;          // always fetching
+  reg         i_inv;                     // fence.i: one-cycle reset pulse that empties L1I
+  wire        i_csb = rst_sync | fencei | i_inv;   // always fetching, except around fence.i
   wire        i_stall;
   wire        i_main_csb, i_main_stall;
   wire [13:0] i_main_addr;
@@ -155,7 +168,7 @@ module riscv_soc #(
 
   l1i u_l1i (
     .clk        (clk),
-    .rst        (rst_sync),
+    .rst        (rst_sync | i_inv),
     .csb        (i_csb),
     .addr       (imem_addr[17:2]),
     .dout       (instrf),
@@ -168,8 +181,9 @@ module riscv_soc #(
 
   // ---------------- L1 data cache ----------------
   wire        maint_block;               // cache maintenance in progress (below)
-  wire        maint_flush, maint_inv;
-  wire        d_csb = ~(dreq_mem & ~dreq_mmio) | maint_block;
+  wire        maint_inv;
+  wire        store_answered;           // see the freeze logic
+  wire        d_csb = ~(dreq_mem & ~dreq_mmio) | maint_block | store_answered;
   wire        d_stall;
   wire        d_main_csb, d_main_web, d_main_stall;
   wire [13:0] d_main_addr;
@@ -179,7 +193,6 @@ module riscv_soc #(
   l1d u_l1d (
     .clk        (clk),
     .rst        (rst_sync | maint_inv),  // reset clears every tag: invalidate
-    .flush      (l1d_flush | maint_flush),
     .csb        (d_csb),
     .web        (~dreq_we),
     .addr       (dreq_addr[17:2]),
@@ -200,6 +213,7 @@ module riscv_soc #(
   // stalling. Its answer is valid in the first following cycle with stall = 0.
   reg i_pend, d_pend;
   always @(posedge clk) begin
+    i_inv <= ~rst_sync & fencei;
     if (rst_sync) begin
       i_pend <= 1'b0;
       d_pend <= 1'b0;
@@ -216,7 +230,17 @@ module riscv_soc #(
   // L1D when it holds a load or store to cached memory (MMIO answers at once).
   // acc_rd_wait: an accelerator register read takes one cycle more (below).
   wire acc_rd_wait;
-  assign freeze = ~i_valid | ((memreadm | memwritem) & ~mem_is_mmio & ~d_valid) | acc_rd_wait;
+  // A store that the L1D has answered is not sent again while the core stays frozen for
+  // another reason (usually an instruction fetch). With a write-through L1D every repeat
+  // would go on to the L2 and, having priority there, keep the fetch waiting for ever.
+  reg  store_done;
+  wire store_m = memwritem & ~mem_is_mmio;
+  always @(posedge clk)
+    if (rst_sync || !freeze)     store_done <= 1'b0;
+    else if (store_m && d_valid) store_done <= 1'b1;
+  assign store_answered = freeze & store_m & (d_valid | store_done);
+  assign freeze = ~i_valid | ((memreadm | memwritem) & ~mem_is_mmio & ~d_valid & ~(store_m & store_done)) |
+                  acc_rd_wait;
 
   // ---------------- memory-mapped devices ----------------
   // A device takes the access when it enters the memory stage (no freeze), so
@@ -264,22 +288,19 @@ module riscv_soc #(
   assign readdatam = mem_is_mmio ? (rd_from_sys ? sys_rdata : acc_rdata) : d_dout;
 
   // ---------------- SYSCTRL: cycle counter and L1D maintenance ----------------
-  localparam M_IDLE = 3'd0, M_DRAIN = 3'd1, M_FLUSH = 3'd2, M_FWAIT = 3'd3,
-             M_INV  = 3'd4, M_IWAIT = 3'd5;
-  reg [2:0]  mstate;
-  reg        m_do_flush, m_do_inv;
+  // Invalidate: wait until the L1D has finished its last access, reset it (it clears its
+  // tags one row per cycle while it stalls), and wait for that to end.
+  localparam M_IDLE = 2'd0, M_DRAIN = 2'd1, M_INV = 2'd2, M_IWAIT = 2'd3;
+  reg [1:0]  mstate;
   reg [1:0]  m_settle;              // cycles before trusting d_stall again
   reg [31:0] cycles;
 
   assign maint_block = (mstate != M_IDLE);
-  assign maint_flush = (mstate == M_FLUSH);
   assign maint_inv   = (mstate == M_INV);
 
   always @(posedge clk) begin
     if (rst_sync) begin
       mstate     <= M_IDLE;
-      m_do_flush <= 1'b0;
-      m_do_inv   <= 1'b0;
       m_settle   <= 2'd0;
       cycles     <= 32'd0;
       sys_rdata  <= 32'd0;
@@ -291,23 +312,11 @@ module riscv_soc #(
 
       case (mstate)
         M_IDLE:
-          if (sys_sel && dreq_we && !dreq_addr[2] && (dreq_wdata[0] || dreq_wdata[1])) begin
-            m_do_flush <= dreq_wdata[0];
-            m_do_inv   <= dreq_wdata[1];
-            mstate     <= M_DRAIN;   // from now on no new L1D requests
-          end
+          if (sys_sel && dreq_we && !dreq_addr[2] && dreq_wdata[1])
+            mstate <= M_DRAIN;       // from now on no new L1D requests
         M_DRAIN:                     // let an access already in the L1D finish
           if (!d_stall && !d_pend)
-            mstate <= m_do_flush ? M_FLUSH : M_INV;
-        M_FLUSH: begin               // flush pulse
-          m_settle <= 2'd2;
-          mstate   <= M_FWAIT;
-        end
-        M_FWAIT:
-          if (m_settle != 0)
-            m_settle <= m_settle - 1'b1;
-          else if (!d_stall)
-            mstate <= m_do_inv ? M_INV : M_IDLE;
+            mstate <= M_INV;
         M_INV: begin                 // reset pulse to the L1D
           m_settle <= 2'd2;
           mstate   <= M_IWAIT;
@@ -317,7 +326,6 @@ module riscv_soc #(
             m_settle <= m_settle - 1'b1;
           else if (!d_stall)
             mstate <= M_IDLE;
-        default: mstate <= M_IDLE;
       endcase
     end
   end

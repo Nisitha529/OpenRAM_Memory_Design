@@ -1,6 +1,6 @@
 # Project Roadmap
 
-**Updated:** 2026-12-21
+**Updated:** 2026-12-22
 
 This page shows where the project is going and the path for each part of it. The linked documents hold the details.
 
@@ -64,14 +64,14 @@ accelerator  fp16 and low power, on their own branch ─► join after 8 ─► 
 Details: [core_roadmap_proposal.md](core_roadmap_proposal.md)
 
 **Today:** RV32IMA, five stages, in order. Byte accesses, multiply and divide, the counters, machine-mode traps and
-atomics are done. On the real caches it passes 41 of 43 official `rv32ui` tests, all 8 `rv32um` tests, all 10 `rv32ua`
+atomics are done. On the real caches it passes 42 of 43 official `rv32ui` tests, all 8 `rv32um` tests, all 10 `rv32ua`
 tests and 14 of 16 `rv32mi` tests. It has no interrupts or virtual memory.
 
 | Step | Build | Requirements | Milestone | Status |
 |---|---|---|---|---|
 | 1 | Two small fixes: `jalr` clears bit 0 of its target; a running divide can be cancelled | ISA-1, TRAP-5 | 1 | **Done** (2026-12-16). Traps drive the cancel since step 2. |
 | 2 | Traps, the machine-mode registers, and `ecall`, `ebreak`, `mret`, `wfi` | ISA-2, ISA-3, TRAP-1 to 4, PRIV-3 | 1 | **Done** (2026-12-18). `rv32mi` passes except the two tests of optional features. |
-| 3 | Atomics, interrupts, `fence.i` | ISA-4, ISA-5, TRAP-6 | 2 | **Atomics done** (2026-12-21): all of `rv32ua` passes. `fence.i` and interrupts are next. |
+| 3 | Atomics, interrupts, `fence.i` | ISA-4, ISA-5, TRAP-6 | 2 | **Atomics** (2026-12-21) **and `fence.i`** (2026-12-22) **done**: `rv32ua` and `fence_i` pass on the real caches. Interrupts are next. |
 | 4 | Access faults and user mode | TRAP-7, PRIV-1 | 3, 4 | To do |
 | 5 | Supervisor mode and Sv32 virtual memory | ISA-7, PRIV-2 to 4, VM-1 to 9 | 5 | To do |
 | 6 | `misa` and `time` as OpenSBI expects them | PRIV-5, PRIV-6 | 6 | To do. `misa` already follows the `EN_*` parameters, so it will be right once A, S and U are built. |
@@ -81,20 +81,20 @@ tests and 14 of 16 `rv32mi` tests. It has no interrupts or virtual memory.
 
 Details: [linux_rust_proposal.md](linux_rust_proposal.md), section 3
 
-**Today:** 256 KB at address 0, two 512-byte L1 caches and a 2 KB L2. Software has to flush and empty the L1D around
-every accelerator job.
+**Today:** 256 KB at address 0, two 512-byte L1 caches and a 2 KB L2. The L1D is write-through, so software only has to
+empty it after an accelerator job.
 
 | Step | Build | Requirements | Milestone | Status |
 |---|---|---|---|---|
-| 1 | Make the L1D write-through, and stop the SoC from re-sending a store that is already finished | basis for steps 2, 4 and 6 | 2 | Works in an experiment |
-| 2 | Empty the L1I for `fence.i`, with a pulse on its reset | ISA-5 | 2 | Works in an experiment |
+| 1 | Make the L1D write-through, and stop the SoC from re-sending a store that is already finished | basis for steps 2, 4 and 6 | 2 | **Done** (2026-12-22) |
+| 2 | Empty the L1I for `fence.i`, with a pulse on its reset | ISA-5 | 2 | **Done** (2026-12-22) |
 | 3 | 64 MB of RAM at `0x8000_0000`. Everything below it is an uncached device or a fault. | MEM-1, MEM-3, TRAP-7 | 3 | Cache side works in an experiment |
 | 4 | Translate addresses before the caches. The page-table walker reads through the L2. | VM-6, VM-7, VM-9 | 5 | To do |
 | 5 | Larger caches: 4 KB for each L1 and 64 KB for the L2 | MEM-4 | 6 | Works in an experiment |
 | 6 | Hardware empties the L1D when an accelerator job ends, and `fence` makes sure earlier stores have arrived | MEM-2, ISA-6 | 9 | Emptying works in an experiment |
 | 7 | A handshake on each cache port, and an L1D that keeps working during a miss | OOO-6 | 10 | To do |
 
-The experiments ran on 2026-12-16 in a scratch copy. None of this is in the repository yet.
+Steps 1 and 2 are built. The other experiments ran on 2026-12-16 in a scratch copy and are not in the repository yet.
 
 ### 3.3 Devices and boot
 
@@ -221,7 +221,7 @@ larger caches and 64 MB of RAM are for simulation and FPGA only.
 
 Milestone 1 is finished and milestone 2 is under way. These three jobs do not depend on each other:
 
-1. **Core:** milestone 2. Atomics are done (2026-12-21). Next: the write-through L1D with `fence.i`, then the timer and
+1. **Core:** milestone 2. Atomics, the write-through L1D and `fence.i` are done (2026-12-22). Next: the timer and
    interrupts.
 2. **Software:** build the patched kernel in QEMU (milestone 7). It carries the biggest unknown, so learn early whether
    it works.

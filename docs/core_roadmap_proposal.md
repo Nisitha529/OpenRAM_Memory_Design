@@ -1,6 +1,6 @@
 # RISC-V Core Roadmap
 
-**Updated:** 2026-12-21
+**Updated:** 2026-12-22
 **Part of:** [ROADMAP.md](ROADMAP.md), which shows how the core fits with the other domains
 **Requirement IDs** (such as TRAP-1) come from `riscv_core_requirements.md`, kept in `MOODLE/Linux_kernel_development/`
 
@@ -21,13 +21,13 @@ The core used to have one job: start the matmul accelerator and wait. Now it has
 
 | Area | Today | Linux needs |
 |---|---|---|
-| Instructions | RV32IMA, with byte and half-word accesses | `fence.i`, and the system instructions |
+| Instructions | RV32IMA and `fence.i`, with byte and half-word accesses | The supervisor-mode instructions |
 | Control registers | The machine-mode set, the counters and the core ID | The supervisor and user sets as well |
 | Traps | Precise, in machine mode | Delegation to supervisor mode |
 | Interrupts | None | Timer, software and external |
 | Privilege | One mode | Machine, supervisor and user |
 | Virtual memory | None | Sv32 |
-| Official tests, real caches | 41 of 43 `rv32ui`, 8 of 8 `rv32um`, 10 of 10 `rv32ua`, 14 of 16 `rv32mi` | All except `ma_data`, `breakpoint` and `pmpaddr`, plus `rv32si` |
+| Official tests, real caches | 42 of 43 `rv32ui`, 8 of 8 `rv32um`, 10 of 10 `rv32ua`, 14 of 16 `rv32mi` | All except `ma_data`, `breakpoint` and `pmpaddr`, plus `rv32si` |
 
 ---
 
@@ -94,7 +94,9 @@ This completes milestone 1.
   - A core with `EN_A = 0` is proven identical to the one before atomics.
   - Open for milestone 9: the accelerator's DMA is not locked out during an atomic.
 - **Interrupts:** three inputs (timer, software, external), taken between two instructions.
-- **`fence.i`:** empties the L1I and fetches again. With the write-through L1D, nothing else needs flushing.
+- **`fence.i`: done (2026-12-22).** It commits like a CSR write, so everything behind it is fetched again, and the SoC
+  empties the L1I. With the write-through L1D (also done), nothing else needs flushing. `fence_i` passes on the real
+  caches, and random programs that write and run their own code match Spike.
 - **Requirements:** ISA-4, ISA-5, TRAP-6.
 
 **Done when:** `rv32ua` and `fence_i` pass through the real caches, and all earlier suites still pass while a timer
