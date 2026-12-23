@@ -1,0 +1,214 @@
+// main.cpp - the dedicated Verilator program (simulation step 5): the whole SoC (harness.v),
+// with the off-chip memory and the console in C++. It is meant for booting large software
+// (OpenSBI, Linux): faster than tb_soc and interactive.
+//
+//   Vharness [options]
+//     --load ADDR FILE   put FILE into memory at ADDR (hex, e.g. 0x80000000); FILE is raw binary,
+//                        or a .hex file of sw/ (one 32-bit word per line). May be repeated.
+//     --input FILE       type the characters of FILE into the UART ("-": the terminal)
+//     --max-cycles N     stop after N clock cycles (default: no limit)
+//     --stop-on TEXT     stop, as a pass, once the console has printed TEXT (for software that
+//                        never writes tohost, such as Linux)
+//     --quiet            no statistics at the end
+//
+// The SoC starts in its boot ROM at 0x1000, which jumps to 0x8000_0000 with a0 = hart ID and
+// a1 = the device tree. What the UART sends goes to standard output. Typed characters go in on
+// the UART's rx pin, bit by bit at its rate, one at a time while the receive interrupt is on
+// and the receive FIFO is empty (like a person typing). A store of the program's result to
+// tohost (0x8003_ff00) ends the run: exit code 0 for 1 (pass), 1 otherwise; 2 = cycle limit.
+#include <verilated.h>
+#include "Vharness.h"
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <string>
+#include <vector>
+#include <fcntl.h>
+#include <termios.h>
+#include <unistd.h>
+
+static const uint32_t RAM_BASE = 0x80000000u, RAM_BYTES = 64u << 20, TOHOST = 0x8003ff00u;
+static const int LATENCY = 4;            // cycles the memory stalls for one line (as models/dram.v)
+static std::vector<uint32_t> ram(RAM_BYTES / 4);
+
+static bool load(uint32_t addr, const char* file) {
+  FILE* f = fopen(file, "rb");
+  if (!f) { perror(file); return false; }
+  if (addr < RAM_BASE || addr % 4) { fprintf(stderr, "%s: 0x%08x is not a word in RAM\n", file, addr); return false; }
+  uint32_t word = (addr - RAM_BASE) / 4;
+  std::string name(file);
+  size_t n = 0;
+  if (name.size() > 4 && name.compare(name.size() - 4, 4, ".hex") == 0) {
+    char line[128];
+    while (fgets(line, sizeof line, f))
+      if (line[0] != '\n' && line[0] != '\r') {
+        if (word + n >= ram.size()) { fprintf(stderr, "%s: too big\n", file); return false; }
+        ram[word + n++] = (uint32_t)strtoul(line, nullptr, 16);
+      }
+    n *= 4;
+  } else {
+    uint8_t* bytes = reinterpret_cast<uint8_t*>(ram.data()) + (addr - RAM_BASE);   // little-endian host
+    int c;
+    while ((c = fgetc(f)) != EOF) {
+      if (addr - RAM_BASE + n >= RAM_BYTES) { fprintf(stderr, "%s: too big\n", file); return false; }
+      bytes[n++] = (uint8_t)c;
+    }
+  }
+  fclose(f);
+  fprintf(stderr, "loaded %s: %zu bytes at 0x%08x\n", file, n, addr);
+  return true;
+}
+
+static struct termios saved_tty;
+static bool raw_tty = false;
+static void restore_tty() { if (raw_tty) tcsetattr(0, TCSANOW, &saved_tty); }
+
+int main(int argc, char** argv) {
+  Verilated::commandArgs(argc, argv);
+  uint64_t max_cycles = 0;
+  bool quiet = false, from_terminal = false;
+  std::string stop_on, recent;              // the console's last characters, to look for stop_on
+  std::deque<uint8_t> typed;
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    if (a == "--load" && i + 2 < argc) {
+      if (!load((uint32_t)strtoul(argv[i + 1], nullptr, 0), argv[i + 2])) return 3;
+      i += 2;
+    } else if (a == "--input" && i + 1 < argc) {
+      std::string f = argv[++i];
+      if (f == "-") from_terminal = true;
+      else {
+        FILE* in = fopen(f.c_str(), "rb");
+        if (!in) { perror(f.c_str()); return 3; }
+        int c;
+        while ((c = fgetc(in)) != EOF) typed.push_back((uint8_t)c);
+        fclose(in);
+      }
+    } else if (a == "--max-cycles" && i + 1 < argc) {
+      max_cycles = strtoull(argv[++i], nullptr, 0);
+    } else if (a == "--stop-on" && i + 1 < argc) {
+      stop_on = argv[++i];
+    } else if (a == "--quiet") {
+      quiet = true;
+    } else if (a.rfind("+", 0) == 0) {
+      // Verilator's own plusargs
+    } else {
+      fprintf(stderr, "unknown option %s (see the top of sim/harness/main.cpp)\n", a.c_str());
+      return 3;
+    }
+  }
+  if (from_terminal) {
+    fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
+    if (isatty(0) && tcgetattr(0, &saved_tty) == 0) {
+      struct termios t = saved_tty;
+      t.c_lflag &= ~(ICANON | ECHO);          // characters at once, the SoC echoes them
+      tcsetattr(0, TCSANOW, &t);
+      raw_tty = true;
+      atexit(restore_tty);
+    }
+  }
+
+  Vharness* top = new Vharness;
+  top->clk = 0;
+  top->rst = 1;
+  top->uart_rx = 1;
+  top->mem_stall = 0;
+  top->eval();
+
+  uint64_t cycle = 0;
+  int stall_left = 0;
+  // typing: the frame being sent (start bit, 8 data bits, stop bit, one bit of rest)
+  int tx_bit = -1, tx_left = 0;
+  uint16_t tx_frame = 0;
+  int exit_code = 2;
+  bool done = false;
+  uint32_t result = 0;
+  auto start = std::chrono::steady_clock::now();
+
+  while (!done && (max_cycles == 0 || cycle < max_cycles)) {
+    // ---- before the rising edge: what the memory, the console and the watcher see ----
+    bool req = !top->rst && !top->mem_csb && !top->mem_stall;
+    uint32_t line = top->mem_addr;
+    bool write = !top->mem_web;
+    uint32_t din[8];                           // the line to write, as it is at the edge
+    for (int w = 0; w < 8; w++) din[w] = top->mem_din[w];
+    if (!top->rst && top->uart_pop) {
+      putchar(top->uart_byte);
+      if (top->uart_byte == '\n') fflush(stdout);
+      if (!stop_on.empty()) {
+        recent += (char)top->uart_byte;
+        if (recent.size() > 4 * stop_on.size() + 64) recent.erase(0, recent.size() - 2 * stop_on.size());
+        if (recent.find(stop_on) != std::string::npos) {
+          result = 1;                            // counts as a pass
+          done = true;
+        }
+      }
+    }
+    if (!top->rst && top->store && top->store_addr == TOHOST) {
+      result = top->store_data;
+      done = true;
+    }
+
+    top->clk = 1;
+    top->eval();
+
+    // ---- after the edge: the memory answers, the typed bit changes ----
+    if (req) {
+      uint32_t* p = &ram[(size_t)line * 8];
+      if (write)
+        for (int w = 0; w < 8; w++) p[w] = din[w];
+      for (int w = 0; w < 8; w++) top->mem_dout[w] = p[w];
+      top->mem_stall = 1;
+      stall_left = LATENCY;
+    } else if (stall_left > 0 && --stall_left == 0) {
+      top->mem_stall = 0;
+    }
+    if (from_terminal && cycle % 4096 == 0) {
+      uint8_t buf[64];
+      ssize_t got = read(0, buf, sizeof buf);
+      for (ssize_t k = 0; k < got; k++) typed.push_back(buf[k]);
+    }
+    if (tx_bit < 0) {
+      if (!typed.empty() && top->uart_listen && top->uart_div != 0) {
+        tx_frame = (uint16_t)(0x600 | (typed.front() << 1));   // rest, stop, data, start (bit 0)
+        typed.pop_front();
+        tx_bit = 0;
+        tx_left = 16 * top->uart_div;
+        top->uart_rx = tx_frame & 1;
+      }
+    } else if (--tx_left == 0) {
+      if (++tx_bit == 11) {
+        tx_bit = -1;
+        top->uart_rx = 1;
+      } else {
+        top->uart_rx = (tx_frame >> tx_bit) & 1;
+        tx_left = 16 * top->uart_div;
+      }
+    }
+    // (the design acts on the rising edge only: the new inputs and the falling edge are
+    // evaluated together)
+    top->clk = 0;
+    top->eval();
+    cycle++;
+    if (cycle == 4) {
+      top->rst = 0;
+      top->eval();
+    }
+  }
+  fflush(stdout);
+  if (done) exit_code = (result == 1) ? 0 : 1;
+  double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  if (!quiet) {
+    fprintf(stderr, "\n%s after %llu cycles, %.1f s, %.2f million cycles per second\n",
+            done ? (result == 1 ? (stop_on.empty() ? "PASS (tohost = 1)" : "PASS (the console printed the text)")
+                                : "FAIL (tohost != 1)") : "stopped: cycle limit",
+            (unsigned long long)cycle, s, cycle / s / 1e6);
+    if (done && result != 1) fprintf(stderr, "tohost = %u (check %u)\n", result, result >> 1);
+  }
+  top->final();
+  delete top;
+  return exit_code;
+}

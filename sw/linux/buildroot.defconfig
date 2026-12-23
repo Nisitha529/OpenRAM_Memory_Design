@@ -1,0 +1,28 @@
+# Buildroot configuration for the SoC (milestone 4): Linux without virtual memory, in machine
+# mode, with BusyBox in a RAM disk built into the kernel. Based on Buildroot's
+# qemu_riscv32_nommu_virt_defconfig: the SoC has QEMU's address map and a boot ROM like QEMU's.
+# Changes: the core is RV32IMA without compressed instructions or floating point; there is no
+# virtio disk, so the root file system is an initramfs; no QEMU for the host.
+# build.sh puts the path of linux-nommu.config in place of @HERE@.
+BR2_riscv=y
+BR2_riscv_custom=y
+BR2_RISCV_ISA_RVM=y
+BR2_RISCV_ISA_RVA=y
+# BR2_RISCV_ISA_RVF is not set
+# BR2_RISCV_ISA_RVC is not set
+BR2_RISCV_32=y
+# BR2_RISCV_USE_MMU is not set
+BR2_RISCV_ABI_ILP32=y
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
+BR2_GLOBAL_PATCH_DIR="board/qemu/patches"
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+BR2_TARGET_GENERIC_HOSTNAME="rv32soc"
+BR2_TARGET_GENERIC_ISSUE="Linux on the RV32IMA SoC (milestone 4)"
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.7"
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="@HERE@/linux-nommu.config"
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_INITRAMFS=y
+# BR2_TARGET_ROOTFS_TAR is not set

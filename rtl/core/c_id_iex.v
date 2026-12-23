@@ -8,6 +8,7 @@ module c_id_iex(
   input              validd,     // a real instruction (not a bubble) in decode
   input              excd,       // decode found a trap: illegal, ecall or ebreak
   input       [3:0]  caused,     // its cause
+  input              ifaultd,    // ... an instruction access fault: mtval is the PC
   input              mretd,      // mret
   input              csrd,       // CSR instruction
   input              csrwrd,     // ... that writes its CSR
@@ -38,6 +39,7 @@ module c_id_iex(
   output reg         valide,     // a real instruction in execute
   output reg         exce,
   output reg  [3:0]  causee,
+  output reg         ifaulte,
   output reg         mrete,
   output reg         csre,
   output reg         csrwre,
@@ -64,6 +66,7 @@ module c_id_iex(
       valide       <= 0;
       exce         <= 0;
       causee       <= 0;
+      ifaulte      <= 0;
       mrete        <= 0;
       csre         <= 0;
       csrwre       <= 0;
@@ -88,6 +91,7 @@ module c_id_iex(
       valide       <= 0;
       exce         <= 0;
       causee       <= 0;
+      ifaulte      <= 0;
       mrete        <= 0;
       csre         <= 0;
       csrwre       <= 0;
@@ -112,6 +116,7 @@ module c_id_iex(
       valide       <= validd;
       exce         <= excd;
       causee       <= caused;
+      ifaulte      <= ifaultd;
       mrete        <= mretd;
       csre         <= csrd;
       csrwre       <= csrwrd;

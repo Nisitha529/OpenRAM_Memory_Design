@@ -13,6 +13,7 @@
 //
 //   valid             the record below is complete
 //   pc, insn          the instruction
+//   interrupt         the trap is an interrupt, taken before this instruction ran
 //   trap              it trapped and had no other effect: cause and tval are what
 //                     mcause and mtval receive, pc is what mepc receives
 //   rd, rd_data       the register it wrote; rd = 0 if none
@@ -31,6 +32,7 @@ module trace #(
   // memory stage, the commit point
   input                         commit_m,    // it holds an instruction that commits ...
   input                         trap_m,      // ... or one that traps
+  input                         intm,        // ... because of an interrupt
   input      [3:0]              causem,
   input      [DATA_WIDTH-1:0]   tvalm,
   input                         memreadm,
@@ -48,6 +50,7 @@ module trace #(
   output     [DATA_WIDTH-1:0]   pc,
   output reg [31:0]             insn,
   output reg                    trap,
+  output reg                    interrupt,
   output reg [3:0]              cause,
   output reg [DATA_WIDTH-1:0]   tval,
   output     [4:0]              rd,
@@ -69,6 +72,7 @@ module trace #(
       instrm     <= 32'd0;
       insn       <= 32'd0;
       trap       <= 1'b0;
+      interrupt  <= 1'b0;
       cause      <= 4'd0;
       tval       <= {DATA_WIDTH{1'b0}};
       load       <= 1'b0;
@@ -83,6 +87,7 @@ module trace #(
         instrm     <= instre;
         insn       <= instrm;
         trap       <= trap_m;
+        interrupt  <= trap_m & intm;
         cause      <= causem;
         tval       <= tvalm;
         load       <= memreadm;

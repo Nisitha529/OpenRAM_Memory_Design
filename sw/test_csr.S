@@ -14,7 +14,7 @@
 // final registers must match between the ideal and the cached run.
 #include "common.h"
 
-#define BUF   0x20000
+#define BUF   (RAM_BASE + 0x20000)
 
 // fail unless lo <= reg <= hi (unsigned)
 .macro CHECK_RANGE reg, lo, hi, num

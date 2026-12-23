@@ -144,6 +144,12 @@ sw/*.elf
 sw/*.bin
 sw/*.hex
 sw/*.dis
+# Cargo's output for the bare-metal Rust program (sw/rust/)
+sw/rust/target/
+# Built by sw/boot/make_bootrom.py (rtl/soc/bootrom.v holds the result)
+sw/boot/*.elf
+sw/boot/*.bin
+sw/boot/*.dtb
 # Layout experiments (see cache/sram_overrides/ for the ones that were adopted)
 cache/sram_variants/
 # The official RISC-V tests really have a folder called env/ (ignored above for Python)

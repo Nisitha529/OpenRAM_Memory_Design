@@ -1,10 +1,10 @@
 // test_params.S - the core's parameters. sim/run.sh params runs it on a core with
-//   RESET_PC = 0x100, MTVEC_RESET = 0x200, HART_ID = 3, EN_M = 0, EN_A = 0
-// so it fails on the default core. At address 0, where the default core would start,
+//   RESET_PC = 0x8000_0100, MTVEC_RESET = 0x8000_0200, HART_ID = 3, EN_M = 0, EN_A = 0
+// so it fails on the default core. At 0x8000_0000, where the default core would start,
 // is a jump to fail (check 1).
 //
-//   RESET_PC      the program starts at 0x100
-//   MTVEC_RESET   the first trap reaches the handler at 0x200 although the program
+//   RESET_PC      the program starts at 0x8000_0100
+//   MTVEC_RESET   the first trap reaches the handler at 0x8000_0200 although the program
 //                 never writes mtvec
 //   HART_ID       mhartid reads 3
 //   EN_M = 0      misa has no M bit, and all eight multiply and divide instructions
@@ -42,15 +42,15 @@
   .globl _start
 _start:
   li   gp, 1
-  j    fail                    // started at 0: RESET_PC did not work
+  j    fail                    // started at the start of RAM: RESET_PC did not work
 
   .org 0x100
   li   s7, 0
   li   s8, 0
   auipc a0, 0                  // the PC, 8 bytes behind RESET_PC
-  CHECK a0, 0x108, 2
+  CHECK a0, RAM_BASE + 0x108, 2
   csrr a0, mtvec
-  CHECK a0, 0x200, 3
+  CHECK a0, RAM_BASE + 0x200, 3
   csrr a0, mhartid
   CHECK a0, 3, 4
   csrr a0, misa
@@ -85,7 +85,7 @@ part2:
   add  a0, a1, a2              // ordinary arithmetic is untouched
   CHECK a0, 1007, 16
   CHECKR s8, s7, 17
-  li   a3, 0x20000             // atomics: illegal, and memory stays as it is
+  li   a3, RAM_BASE + 0x20000  // atomics: illegal, and memory stays as it is
   sw   a2, 0(a3)
   ILLEGAL lr.w, (a3)
   TRAPPED 18

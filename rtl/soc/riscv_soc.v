@@ -6,7 +6,9 @@
 //                                 │ main port (128-bit lines)    │
 //                                 │                              │       ┌──────────────┐
 //                                 │                 core MMIO ───┼──────►│ matmul_accel │
-//                                 │                              │       └──────┬───────┘
+//                                 │                     │        │       └──────┬───────┘
+//                                 │          CLINT, PLIC, UART   │              │
+//                                 │          (devices.v)         │              │
 //                                 └──────────► l2_arbiter ◄──────┘◄────── DMA ──┘
 //                                                   │
 //                                                  L2  (2 KB, 2-way LRU, write-back)
@@ -18,15 +20,26 @@
 // raise "stall" on a miss. The core is frozen whenever an access it needs this
 // cycle has not been answered yet.
 //
-// Address map (byte addresses):
-//   0x0000_0000 - 0x0003_FFFF  memory through the caches (addr[17:2]: 256 KB)
+// Address map (byte addresses; addr_map.v holds it), where QEMU's virt board has it:
+//   0x0000_1000 - 0x0000_1FFF  boot ROM (bootrom.v): a0 = hart ID, a1 = device tree, then a jump
+//                              to 0x8000_0000. The reset address. Instructions come from it
+//                              without the L1I, one cycle after their address, like a cache hit
+//   0x0200_0000 - 0x0200_FFFF  CLINT: timer and software interrupt (clint.v)
+//   0x0C00_0000 - 0x0FFF_FFFF  PLIC: interrupt controller (plic.v); source 1 the UART,
+//                              source 2 the accelerator (not connected yet: milestone 9)
+//   0x1000_0000 - 0x1000_00FF  UART, 16550-compatible (uart16550.v), pins uart_tx / uart_rx
 //   0x4000_0000 - 0x4000_1FFF  matmul_accel registers and buffers (not cached)
 //   0x4001_0000                SYSCTRL  write bit 1: invalidate L1D (drop all
 //                                       lines); read bit 0: busy. Bit 0 (flush) is
 //                                       accepted and does nothing: see below
 //   0x4001_0004                CYCLES   free-running cycle counter (read)
-// Memory-mapped accesses: SYSCTRL answers in the next cycle; the accelerator's
-// requests are registered first, so its reads take one extra (frozen) cycle.
+//   0x8000_0000 - 0x83FF_FFFF  RAM, 64 MB, through the caches (addr[25:2])
+// Anything else is empty: the SoC tells the core (ifault, daddr_mem, daddr_io), and an
+// access there traps as an access fault (TRAP-7) before any request leaves the core.
+// Instructions come only from RAM and the boot ROM. The accelerator's DMA reaches the first 256 KB of RAM
+// (14-bit line addresses) until it gets 32-bit addresses (milestone 9).
+// Memory-mapped accesses: SYSCTRL, CLINT, PLIC and UART answer in the next cycle; the
+// accelerator's requests are registered first, so its reads take one extra (frozen) cycle.
 // Memory takes byte and half-word stores (the L1D has a byte write mask). The
 // memory-mapped devices ignore the mask: use only lw / sw on them (an sb / sh
 // would write its byte or half-word copied into every lane of the word).
@@ -41,16 +54,17 @@
 // has nothing on its way from the L2. In the next cycle a reset pulse makes it clear its
 // tags (one row per cycle, while it stalls); then the core fetches again.
 //
-// The parameters go to the core unchanged (see riscv_module.v). RESET_PC and
-// MTVEC_RESET must lie inside the memory above.
+// The parameters go to the core unchanged (see riscv_module.v). The SoC starts in the boot
+// ROM, which jumps to the software in RAM; a testbench may start the software directly
+// (RESET_PC = 0x8000_0000).
 module riscv_soc #(
   parameter [31:0] HART_ID     = 32'd0,
-  parameter [31:0] RESET_PC    = 32'd0,
-  parameter [31:0] MTVEC_RESET = 32'd0,
+  parameter [31:0] RESET_PC    = 32'h0000_1000,
+  parameter [31:0] MTVEC_RESET = 32'h8000_0000,
   parameter EN_M = 1,
   parameter EN_A = 1,
   parameter EN_S = 0,
-  parameter EN_U = 0,
+  parameter EN_U = 1,
   parameter EN_TRACE = 0
 ) (
   input          clk,
@@ -63,13 +77,17 @@ module riscv_soc #(
   output reg     l1d_busy,
   output reg     l2_busy,
 
-  // Off-chip memory (one 256-bit L2 line per address)
+  // Off-chip memory (one 256-bit L2 line per address: 64 MB)
   output         mem_csb,
   output         mem_web,
-  output [12:0]  mem_addr,
+  output [20:0]  mem_addr,
   output [255:0] mem_din,
   input  [255:0] mem_dout,
-  input          mem_stall
+  input          mem_stall,
+
+  // Serial port (16550)
+  output         uart_tx,
+  input          uart_rx
 );
 
   // ---------------- reset synchronizer ----------------
@@ -90,13 +108,15 @@ module riscv_soc #(
   wire        dreq_we, dreq_re, memwritem, memreadm;
   wire        freeze;
   wire        fencei;
+  wire        clint_msip, clint_mtip, plic_meip, plic_seip;
+  wire        f_ram, f_rom, d_ram, d_dev;  // address map: fetch and data addresses
   // Trace port of the core. It stays inside the chip; testbenches read these wires.
-  wire        trace_valid, trace_trap, trace_load, trace_store;
+  wire        trace_valid, trace_trap, trace_interrupt, trace_load, trace_store;
   wire [31:0] trace_pc, trace_insn, trace_tval, trace_rd_data, trace_addr, trace_store_data;
   wire [4:0]  trace_rd;
   wire [3:0]  trace_cause, trace_mask;
   wire        unused_flush = &{1'b0, l1d_flush};    // nothing to flush (write-through)
-  wire        unused_trace = &{1'b0, trace_valid, trace_trap, trace_load, trace_store, trace_pc, trace_insn,
+  wire        unused_trace = &{1'b0, trace_valid, trace_trap, trace_interrupt, trace_load, trace_store, trace_pc, trace_insn,
                                trace_tval, trace_rd_data, trace_addr, trace_store_data, trace_rd, trace_cause, trace_mask};
 
   riscv_module
@@ -132,6 +152,13 @@ module riscv_soc #(
     .dreq_wmask  (dreq_wmask)
 `ifndef GL
     , .fencei    (fencei)
+    , .irq_software (clint_msip)
+    , .irq_timer (clint_mtip)
+    , .irq_external (plic_meip)
+    , .ifault    (~f_ram & ~f_rom) // instructions only from RAM and the boot ROM
+    , .daddr_mem (d_ram)
+    , .daddr_io  (d_dev)
+    , .trace_interrupt (trace_interrupt)
     , .trace_valid (trace_valid)
     , .trace_pc (trace_pc)
     , .trace_insn (trace_insn)
@@ -153,25 +180,52 @@ module riscv_soc #(
 
   // ---------------- address decode ----------------
   // dreq_* is the access entering the memory stage at the next edge;
-  // aluresultm is the address of the access in the memory stage now.
+  // aluresultm is the address of the access in the memory stage now; pcf the fetch.
+  wire d_accel, d_sys, d_clint, d_plic, d_uart, d_rom, m_ram;
+  wire [5:0] f_other;                  // the other outputs of the fetch and memory-stage maps
+  wire [6:0] m_other;
+  addr_map u_fmap (.addr(pcf), .ram(f_ram), .rom(f_rom), .clint(f_other[0]), .plic(f_other[1]),
+                   .uart(f_other[2]), .accel(f_other[3]), .sysctl(f_other[4]), .dev(f_other[5]));
+  addr_map u_dmap (.addr(dreq_addr), .ram(d_ram), .rom(d_rom), .clint(d_clint), .plic(d_plic), .uart(d_uart),
+                   .accel(d_accel), .sysctl(d_sys), .dev(d_dev));
+  addr_map u_mmap (.addr(aluresultm), .ram(m_ram), .rom(m_other[6]), .clint(m_other[0]), .plic(m_other[1]),
+                   .uart(m_other[2]), .accel(m_other[3]), .sysctl(m_other[4]), .dev(m_other[5]));
+  wire unused_map  = &{1'b0, f_other, m_other, d_clint, d_plic, d_uart};
   wire dreq_mem    = dreq_we | dreq_re;
-  wire dreq_mmio   = (dreq_addr[31:28] == 4'h4);
-  wire mem_is_mmio = (aluresultm[31:28] == 4'h4);
+  wire dreq_mmio   = d_dev;
+  wire mem_is_mmio = ~m_ram;          // a memory-stage access goes to RAM or a device
 
-  // ---------------- L1 instruction cache ----------------
+  // ---------------- boot ROM and L1 instruction cache ----------------
+  // A fetch from the boot ROM does not use the L1I: the ROM gives the word one cycle after
+  // its address, as the L1I does on a hit.
+  wire        i_rom = (imem_addr[31:12] == 20'h00001);
+  reg         rom_q;                     // the instruction now at pcf comes from the ROM
+  wire [31:0] rom_fdata, rom_ddata, l1i_dout;
+  bootrom u_rom (
+    .clk   (clk),
+    .faddr (imem_addr[11:2]),
+    .fdata (rom_fdata),
+    .daddr (dreq_addr[11:2]),
+    .ddata (rom_ddata)
+  );
+  always @(posedge clk)
+    if (rst_sync) rom_q <= 1'b0;
+    else          rom_q <= i_rom;
+  assign instrf = rom_q ? rom_fdata : l1i_dout;
+
   reg         i_inv;                     // fence.i: one-cycle reset pulse that empties L1I
-  wire        i_csb = rst_sync | fencei | i_inv;   // always fetching, except around fence.i
+  wire        i_csb = rst_sync | fencei | i_inv | i_rom;   // always fetching, except around fence.i
   wire        i_stall;
   wire        i_main_csb, i_main_stall;
-  wire [13:0] i_main_addr;
+  wire [21:0] i_main_addr;
   wire [127:0] i_main_dout;
 
   l1i u_l1i (
     .clk        (clk),
     .rst        (rst_sync | i_inv),
     .csb        (i_csb),
-    .addr       (imem_addr[17:2]),
-    .dout       (instrf),
+    .addr       (imem_addr[25:2]),
+    .dout       (l1i_dout),
     .stall      (i_stall),
     .main_csb   (i_main_csb),
     .main_addr  (i_main_addr),
@@ -183,10 +237,10 @@ module riscv_soc #(
   wire        maint_block;               // cache maintenance in progress (below)
   wire        maint_inv;
   wire        store_answered;           // see the freeze logic
-  wire        d_csb = ~(dreq_mem & ~dreq_mmio) | maint_block | store_answered;
+  wire        d_csb = ~(dreq_mem & d_ram) | maint_block | store_answered;
   wire        d_stall;
   wire        d_main_csb, d_main_web, d_main_stall;
-  wire [13:0] d_main_addr;
+  wire [21:0] d_main_addr;
   wire [127:0] d_main_din, d_main_dout;
   wire [31:0] d_dout;
 
@@ -195,7 +249,7 @@ module riscv_soc #(
     .rst        (rst_sync | maint_inv),  // reset clears every tag: invalidate
     .csb        (d_csb),
     .web        (~dreq_we),
-    .addr       (dreq_addr[17:2]),
+    .addr       (dreq_addr[25:2]),
     .din        (dreq_wdata),
     .wmask      (dreq_wmask),             // byte write mask (sb / sh)
     .dout       (d_dout),
@@ -223,7 +277,7 @@ module riscv_soc #(
     end
   end
 
-  wire i_valid = i_pend & ~i_stall;
+  wire i_valid = rom_q | (i_pend & ~i_stall);
   wire d_valid = d_pend & ~d_stall;
 
   // Fetch needs an instruction every cycle; the memory stage only needs the
@@ -246,7 +300,7 @@ module riscv_soc #(
   // A device takes the access when it enters the memory stage (no freeze), so
   // a frozen pipeline does not repeat it; read data is held until replaced.
   wire        mmio_req = dreq_mem & dreq_mmio & ~freeze;
-  wire        acc_sel  = mmio_req & ~dreq_addr[16];
+  wire        acc_sel  = mmio_req & d_accel;
 
   // The accelerator's bus inputs need ~15 ns of setup inside the macro
   // (address decode across the block), too much after the core's address
@@ -273,19 +327,48 @@ module riscv_soc #(
     end
   end
   assign acc_rd_wait = acc_rd_wait_q;
-  wire        sys_sel  = mmio_req &  dreq_addr[16];
-  wire [31:0] acc_rdata;
-  reg  [31:0] sys_rdata;
-  reg         rd_from_sys;
+  wire        sys_sel  = mmio_req & d_sys;
+  wire        dev_sel  = mmio_req & ~d_accel & ~d_sys & ~d_rom;    // CLINT, PLIC, UART
+  wire [31:0] acc_rdata, dev_rdata;
+  reg  [31:0] sys_rdata, rom_rdata;
+  reg  [1:0]  rd_src;                  // the last device read: 0 accelerator, 1 SYSCTRL, 2 devices.v, 3 ROM
 
   always @(posedge clk) begin
-    if (rst_sync)
-      rd_from_sys <= 1'b0;
-    else if (mmio_req && !dreq_we)
-      rd_from_sys <= dreq_addr[16];
+    if (rst_sync) begin
+      rd_src    <= 2'd0;
+      rom_rdata <= 32'd0;
+    end else if (mmio_req && !dreq_we) begin
+      rd_src    <= d_accel ? 2'd0 : d_sys ? 2'd1 : d_rom ? 2'd3 : 2'd2;
+      rom_rdata <= rom_ddata;
+    end
   end
 
-  assign readdatam = mem_is_mmio ? (rd_from_sys ? sys_rdata : acc_rdata) : d_dout;
+  assign readdatam = !mem_is_mmio  ? d_dout :
+                     rd_src == 2'd0 ? acc_rdata :
+                     rd_src == 2'd1 ? sys_rdata :
+                     rd_src == 2'd2 ? dev_rdata : rom_rdata;
+
+  // ---------------- CLINT, PLIC, UART ----------------
+  // An access reaches them when it enters the memory stage, like SYSCTRL: an instruction
+  // there always finishes, so each happens exactly once. A load or store that an interrupt
+  // or a fault stops never gets this far.
+  devices u_dev (
+    .clk       (clk),
+    .reset     (rst_sync),
+    .req       (dev_sel),
+    .we        (dreq_we),
+    .addr      (dreq_addr),
+    .wdata     (dreq_wdata),
+    .rdata     (dev_rdata),
+    .accel_irq (1'b0),                 // the accelerator's interrupt: milestone 9 (ACC-1)
+    .msip      (clint_msip),
+    .mtip      (clint_mtip),
+    .meip      (plic_meip),
+    .seip      (plic_seip),            // supervisor mode: milestone 5
+    .uart_tx   (uart_tx),
+    .uart_rx   (uart_rx)
+  );
+  wire unused_seip = &{1'b0, plic_seip};
 
   // ---------------- SYSCTRL: cycle counter and L1D maintenance ----------------
   // Invalidate: wait until the L1D has finished its last access, reset it (it clears its
@@ -332,7 +415,7 @@ module riscv_soc #(
 
   // ---------------- matrix-multiply accelerator ----------------
   wire         x_csb, x_web, x_stall;
-  wire [13:0]  x_addr;
+  wire [13:0]  x_addr;                 // DMA line address: the first 256 KB of RAM
   wire [127:0] x_din, x_dout;
   wire         acc_busy, acc_done;
 
@@ -359,10 +442,10 @@ module riscv_soc #(
 
   // ---------------- L2 (shared by L1I, L1D and the accelerator DMA) ----------------
   wire        l2_csb, l2_web, l2_stall;
-  wire [13:0] l2_addr;
+  wire [21:0] l2_addr;
   wire [127:0] l2_din, l2_dout;
 
-  l2_arbiter #(.ADDR_WIDTH(14), .LINE_WIDTH(128)) u_arb (
+  l2_arbiter #(.ADDR_WIDTH(22), .LINE_WIDTH(128)) u_arb (
     .clk      (clk),
     .rst      (rst_sync),
     .i_csb    (i_main_csb),
@@ -377,7 +460,7 @@ module riscv_soc #(
     .d_stall  (d_main_stall),
     .x_csb    (x_csb),
     .x_web    (x_web),
-    .x_addr   (x_addr),
+    .x_addr   ({8'd0, x_addr}),
     .x_din    (x_din),
     .x_dout   (x_dout),
     .x_stall  (x_stall),

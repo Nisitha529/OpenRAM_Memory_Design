@@ -2,10 +2,19 @@
 # Simulation runner.
 #   sim/run.sh l1d              unit test: random traffic into L1D + DRAM (write-through)
 #   sim/run.sh divider          unit test: random divides, some dropped halfway
+#   sim/run.sh uart             unit test: the 16550 UART (registers, serial lines, FIFOs, interrupts)
+#   sim/run.sh plic             unit test: the PLIC against a model, with 2 and with 31 sources
 #   sim/run.sh params           the core's parameters: unit test at 32 and 64 bits, a program on a
 #                               core with other values, and the values that must stop the build
 #   sim/run.sh systolic [N]     unit test: N x N systolic array (default 16)
 #   sim/run.sh accel [N]        unit test: matmul accelerator with an N x N array (default 8)
+#   sim/run.sh rust [full]      the bare-metal Rust program (sw/rust, milestone 3) on the cached SoC:
+#                               console, a typed line by interrupt, a RAM test (quick: 1 MB in both
+#                               modes; full: all 64 MB, about 10 minutes in Verilator)
+#   sim/run.sh harness [opts]   the dedicated Verilator program (sim/harness/): the SoC from its boot
+#                               ROM, memory and console in C++; options as in sim/harness/main.cpp, e.g.
+#                               --load 0x80000000 ../sw/rust_demo_quick.hex --input -  (paths from sim/)
+#                               ACCEL=1: with the real accelerator (slower; an empty one by default)
 #   sim/run.sh ideal  <prog>    core with perfect memories
 #   sim/run.sh cached <prog>    core + L1I + L1D + L2 + DRAM
 #   sim/run.sh official [name]  official RISC-V tests: all, one suite (rv32ui) or one test (rv32ui/add)
@@ -16,7 +25,8 @@
 #                               (default 200 from seed 1)
 #   sim/run.sh all              all of the above except the array and accelerator unit tests: every
 #                               program in both modes + register compare, then test_matmul
-#                               (accelerator) on the cached SoC and the official tests
+#                               (accelerator) on the cached SoC, the quick Rust program and the
+#                               official tests
 #   sim/run.sh gl-ideal  <prog> gate-level core netlist (from OpenLane), perfect memories
 #   sim/run.sh gl-cached <prog> gate-level core netlist inside the cache hierarchy
 #   sim/run.sh gl-all           both programs in both gate-level modes
@@ -26,12 +36,15 @@
 #     for the short programs, Verilator for test_matmul (see pick_sim below)
 #   STALL=<percent> random pipeline stalls for ideal (default 0)
 #   PARAMS="NAME=value ..." core parameters for ideal and cached, in decimal: HART_ID, RESET_PC,
-#     MTVEC_RESET, EN_M, EN_A, EN_TRACE (see rtl/core/riscv_module.v). The programs expect the defaults.
+#     MTVEC_RESET, EN_M, EN_A, EN_U, EN_TRACE (see rtl/core/riscv_module.v). The programs expect the defaults.
 #   SPIKE=<file> the Spike program (default /data/spike/install/bin/spike)
 #   MAX_CYCLES=<n> simulation timeout (default 500000)
+#   MEM_BITS=<n> RAM the testbench models, 2^n bytes from 0x8000_0000 (default 18: 256 KB, enough
+#     for the test programs; 26 models all 64 MB)
+#   UART_RX=<file> characters to type into the UART once the program listens (tb_soc +uart_rx)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
 # <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap,
-# test_atomic, test_fencei).
+# test_atomic, test_fencei, test_irq, test_fault, test_devices, test_user).
 set -e
 cd "$(dirname "$0")"
 ROOT=..
@@ -39,6 +52,9 @@ BUILD=build
 mkdir -p $BUILD
 
 CORE=$(ls $ROOT/rtl/core/*.v | grep -vE '/(imem|dmem|top_module)\.v$')
+# The SoC's address map and the devices the testbench with perfect memories needs as well
+DEVICES="$ROOT/rtl/soc/addr_map.v $ROOT/rtl/soc/devices.v $ROOT/rtl/soc/clint.v $ROOT/rtl/soc/plic.v $ROOT/rtl/soc/uart16550.v \
+  $ROOT/rtl/soc/bootrom.v"
 # Cache memories (SRAM_TECH):
 #   scn4m_subm (default) - OpenRAM 0.35 um macro models (cache/sram/)
 #   sky130               - OpenRAM sky130 macro models (cache/sram_sky130/)
@@ -75,7 +91,8 @@ pick_sim() {  # prog
     icarus)    echo icarus ;;
     verilator) have_verilator || { echo "SIM=verilator needs Verilator 5 or newer" >&2; exit 1; }
                echo verilator ;;
-    "")        if [ "$1" = test_matmul ] && have_verilator; then echo verilator; else echo icarus; fi ;;
+    "")        case $1 in test_matmul|rust_demo*) have_verilator && { echo verilator; return; } ;; esac
+               echo icarus ;;
     *)         echo "unknown SIM=$SIM (icarus or verilator)" >&2; exit 1 ;;
   esac
 }
@@ -89,29 +106,32 @@ run_l1d() {
 }
 
 # Build tb_soc for a mode (ideal or cached); TB is then the command to run it from $BUILD.
-# TAG keeps a build with other PARAMS apart from the ordinary one.
+# TAG keeps a build with other PARAMS apart from the ordinary one; another MEM_BITS gets its own.
 build_tb() {  # mode sim
   over=""
+  tag=${TAG:-}
+  [ "${MEM_BITS:-18}" != 18 ] && tag="${tag}_mem${MEM_BITS}"
   for p in ${PARAMS:-}; do
     if [ $2 = verilator ]; then over="$over -G$p"; else over="$over -Ptb_soc.$p"; fi
   done
   if [ $1 = ideal ]; then
     defs=-DIDEAL
-    srcs="tb_soc.v $CORE"
+    srcs="tb_soc.v $DEVICES $CORE"
   else
     defs=
     srcs="tb_soc.v models/dram.v $ROOT/rtl/soc/*.v $ROOT/rtl/mem/*.v $ROOT/rtl/accel/*.v $CORE $L1I $L1D $L1DATA $L2"
   fi
+  defs="$defs -DMEM_BITS=${MEM_BITS:-18}"
   if [ $2 = verilator ]; then
     # Lint warnings are off here: this is for speed, OpenLane lints the RTL
     verilator --binary --timing -O3 -j 0 $defs $over --top-module tb_soc --x-assign fast --x-initial fast \
       -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -CFLAGS "-O3 -march=native" \
-      -Mdir $BUILD/verilator_$1${TAG:-} -o tb $srcs > $BUILD/verilator_$1${TAG:-}.log 2>&1 \
-      || { tail -20 $BUILD/verilator_$1${TAG:-}.log; exit 1; }
-    TB=./verilator_$1${TAG:-}/tb
+      -Mdir $BUILD/verilator_$1$tag -o tb $srcs > $BUILD/verilator_$1$tag.log 2>&1 \
+      || { tail -20 $BUILD/verilator_$1$tag.log; exit 1; }
+    TB=./verilator_$1$tag/tb
   else
-    iverilog -g2005 $defs $over -o $BUILD/tb_$1${TAG:-}.vvp $srcs
-    TB="vvp -n tb_$1${TAG:-}.vvp"
+    iverilog -g2005 $defs $over -o $BUILD/tb_$1$tag.vvp $srcs
+    TB="vvp -n tb_$1$tag.vvp"
   fi
 }
 
@@ -121,14 +141,18 @@ run_prog() {  # mode prog
   build_prog $prog
   build_tb $mode $sim
   echo "Sim     : $sim"
+  rx=""
+  [ -n "${UART_RX:-}" ] && rx="+uart_rx=$(realpath "$UART_RX")"
   (cd $BUILD && $TB +prog=../$ROOT/sw/$prog.hex +regs=${prog}_$mode.regs +stall=${STALL:-0} \
-    +max_cycles=${MAX_CYCLES:-500000}) | quiet | tee $BUILD/${prog}_$mode.log
+    +max_cycles=${MAX_CYCLES:-500000} $rx) | quiet | tee $BUILD/${prog}_$mode.log
   grep -q '^RESULT  : PASS' $BUILD/${prog}_$mode.log
 }
 
 # Official RISC-V tests (sim/riscv-tests/), each run three ways. A test listed in
 # known_failures is expected to fail; any other failure, or a listed test that passes,
-# makes the command fail.
+# makes the command fail. rv32ui, rv32um and rv32ua also run twice with a timer
+# interrupt every few hundred cycles (start-up code in riscv-tests/timer/; milestone 2).
+TIMER_SUITES="rv32ui rv32um rv32ua"
 run_official() {  # [suite | suite/test] ...
   T=riscv-tests; LOGS=$BUILD/riscv-tests
   sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
@@ -140,27 +164,33 @@ run_official() {  # [suite | suite/test] ...
            tests="$tests $(cd $T/isa && ls $arg/*.S | sed 's/\.S$//')" ;;
     esac
   done
-  make -s -j "$(nproc)" -C $T SUITES="$(printf '%s\n' $tests | cut -d/ -f1 | sort -u | tr '\n' ' ')" >/dev/null
+  suites=$(printf '%s\n' $tests | cut -d/ -f1 | sort -u | tr '\n' ' ')
+  timed=$(printf '%s\n' $tests | grep -E "^($(echo $TIMER_SUITES | tr ' ' '|'))/" || true)
+  make -s -j "$(nproc)" -C $T SUITES="$suites" >/dev/null
+  [ -z "$timed" ] || make -s -j "$(nproc)" -C $T ENV=timer SUITES="$suites" >/dev/null
 
   build_tb ideal $sim;  tb_ideal=$TB
   build_tb cached $sim; tb_cached=$TB
   rm -f $LOGS/*.log
-  for how in memory stalls caches; do
+  for how in memory stalls caches timer-stalls timer-caches; do
     case $how in
-      memory) run="$tb_ideal" ;;
-      stalls) run="$tb_ideal +stall=30" ;;
-      caches) run="$tb_cached" ;;
+      memory)       run="$tb_ideal";             dir=riscv-tests;       list=$tests ;;
+      stalls)       run="$tb_ideal +stall=30";   dir=riscv-tests;       list=$tests ;;
+      caches)       run="$tb_cached";            dir=riscv-tests;       list=$tests ;;
+      timer-stalls) run="$tb_ideal +stall=30";   dir=riscv-tests-timer; list=$timed ;;
+      timer-caches) run="$tb_cached";            dir=riscv-tests-timer; list=$timed ;;
     esac
-    printf '%s\n' $tests | tr / - | (cd $BUILD && xargs -P "$(nproc)" -I{} sh -c \
-      "$run +prog=riscv-tests/{}.hex +max_cycles=200000 2>&1 | grep -vE ' (Reading|Writing) ' > riscv-tests/{}.$how.log")
+    printf '%s\n' $list | tr / - | (cd $BUILD && xargs -r -P "$(nproc)" -I{} sh -c \
+      "$run +prog=$dir/{}.hex +max_cycles=200000 2>&1 | grep -vE ' (Reading|Writing) ' > riscv-tests/{}.$how.log")
   done
 
   echo "Official RISC-V tests ($sim)"
-  printf '%-10s %-18s %-18s %s\n' "" "perfect memory" "random stalls" "real caches"
+  printf '%-10s %-16s %-16s %-16s %-16s %s\n' "" "perfect memory" "random stalls" "real caches" "timer, stalls" "timer, caches"
   expected=""; surprises=""
   for suite in $(printf '%s\n' $tests | cut -d/ -f1 | uniq); do
     line=$(printf '%-10s' $suite)
-    for how in memory stalls caches; do
+    for how in memory stalls caches timer-stalls timer-caches; do
+      case $how in timer-*) echo " $TIMER_SUITES " | grep -q " $suite " || { line="$line $(printf '%-16s' -)"; continue; } ;; esac
       pass=0; total=0
       for t in $(printf '%s\n' $tests | grep "^$suite/"); do
         total=$((total + 1))
@@ -176,10 +206,12 @@ run_official() {  # [suite | suite/test] ...
           surprises="$surprises  $t fails ($how): $(grep -E 'FAIL at|TIMEOUT|MISMATCH' $log | head -1)\n"
         fi
       done
-      line="$line $(printf '%-18s' "$pass of $total")"
+      line="$line $(printf '%-16s' "$pass of $total")"
     done
     echo "$line"
   done
+  [ -z "$timed" ] || cat $LOGS/*.timer-*.log | awk '/^RESULT/ {n++} /^Interrupts:/ {s += $2; if ($2 > 0) k++}
+      END {printf "Timer interrupts: %d in all, in %d of the %d runs\n", s, k, n}'
   # one line per reason is enough when a whole suite fails for the same one
   [ -z "$expected" ] || { echo "Expected to fail today:"; printf "$expected" | sort -u | awk -F': ' '
     { split($1, a, "/"); key = a[1] "|" $2; n[key]++; first[key] = $1; suite[key] = a[1]; why[key] = $2; order[key] = NR }
@@ -199,10 +231,13 @@ run_official() {  # [suite | suite/test] ...
 # a mode in known_failures.
 SPIKE=${SPIKE:-/data/spike/install/bin/spike}
 have_spike() { [ -x "$SPIKE" ]; }
-# The same machine as our core: the same extensions, machine mode only, 256 KB at address 0
-# (without the device tree there is no boot ROM in it), no memory protection, no triggers
-SPIKE_OPTIONS="--isa=rv32ima_zicsr_zifencei_zicntr --priv=m --pmpregions=0 --triggers=0 \
-  --disable-dtb --no-dm --wfi-as-nop -m0x0:0x40000 -l --log-commits"
+# The same machine as our core: the same extensions, machine mode only, 256 KB at address 0,
+# no memory protection, no triggers. Without the device tree Spike has no devices at all:
+# no boot ROM in our memory, and no timer, so it never takes an interrupt (compare_trace.py
+# skips the core's interrupt handlers). Where our CLINT is, Spike has plain memory.
+SPIKE_OPTIONS="--isa=rv32ima_zicsr_zifencei_zicntr --priv=mu --pmpregions=0 --triggers=0 \
+  --disable-dtb --no-dm --wfi-as-nop -m0x80000000:0x4000000,0x2000000:0x10000,0xc000000:0x4000000,0x10000000:0x1000 \
+  -l --log-commits"
 export SPIKE SPIKE_OPTIONS
 
 build_trace_tb() {  # sim: testbenches with the trace port on, in tb_ideal and tb_cached
@@ -233,17 +268,20 @@ spike_one() {  # name elf hex (runs in $BUILD)
 
 need_spike() { have_spike || { echo "$1: $SPIKE not found; sim/build_spike.sh builds it"; return 1; }; }
 
-run_spike() {  # [program | suite | suite/test] ...
+run_spike() {  # [program | suite | suite/test] ...    suite+timer: with timer interrupts
   need_spike "SPIKE   " || return 1
   T=riscv-tests; sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
   list=""
-  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei rv32ui rv32um rv32ua rv32mi}; do
+  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei test_fault test_user \
+                 rv32ui rv32um rv32ua rv32mi rv32ui+timer rv32um+timer rv32ua+timer}; do
+    suite=${arg%%[+/]*}; env=p
+    case "$arg" in *+timer*) env=timer ;; esac
     if [ -f $ROOT/sw/$arg.S ]; then build_prog $arg; list="$list $arg"
-    elif [ -d $T/isa/${arg%%/*} ]; then
-      make -s -j "$(nproc)" -C $T SUITES="${arg%%/*}" >/dev/null
+    elif [ -d $T/isa/$suite ]; then
+      make -s -j "$(nproc)" -C $T ENV=$env SUITES="$suite" >/dev/null
       case "$arg" in
         */*) list="$list $arg" ;;
-        *)   list="$list $(cd $T/isa && ls $arg/*.S | sed 's/\.S$//')" ;;
+        *)   list="$list $(cd $T/isa && ls $suite/*.S | sed "s|^$suite/|$arg/|; s/\.S\$//")" ;;
       esac
     else echo "no such program or suite: $arg"; return 1; fi
   done
@@ -252,8 +290,9 @@ run_spike() {  # [program | suite | suite/test] ...
   export -f spike_one
   for t in $list; do
     case $t in
-      */*) f=riscv-tests/$(echo $t | tr / -) ;;
-      *)   f=../$ROOT/sw/$t ;;
+      *+timer/*) f=riscv-tests-timer/$(echo ${t/+timer/} | tr / -) ;;
+      */*)       f=riscv-tests/$(echo $t | tr / -) ;;
+      *)         f=../$ROOT/sw/$t ;;
     esac
     echo "$t $f.elf $f.hex"
   done | (cd $BUILD && xargs -P "$(nproc)" -L1 bash -c 'spike_one "$@"' _)
@@ -265,7 +304,7 @@ run_spike() {  # [program | suite | suite/test] ...
     line=$(printf '%-12s' $group)
     for how in memory stalls caches; do
       same=0; total=0
-      for t in $(printf '%s\n' $list | grep -E "^$group(/|\$)"); do
+      for t in $(printf '%s\n' $list | awk -v g="$group" '$0 == g || index($0, g "/") == 1'); do
         total=$((total + 1)); cmp=$BUILD/spike/$(echo $t | tr / -).$how.cmp
         if [ $group = $t ] && ! grep -q '^RESULT  : PASS' ${cmp%.cmp}.log; then
           surprises=$((surprises + 1)); echo "--- $t ($how) does not pass on the core:"; grep -E 'FAIL|TIMEOUT|MISMATCH' ${cmp%.cmp}.log; continue
@@ -280,7 +319,8 @@ run_spike() {  # [program | suite | suite/test] ...
     echo "$line"
   done
   cat $BUILD/spike/*.cmp | awk '/same as Spike/ {match($0, /\([0-9]+ instr/); n += substr($0, RSTART + 1); match($0, /[0-9]+ traps/); t += substr($0, RSTART);
-      if (match($0, /[0-9]+ open/)) o += substr($0, RSTART)} END {printf "Compared: %d instructions and traps, %d of them traps; %d open values not compared (see compare_trace.py)\n", n, t, o}'
+      if (match($0, /[0-9]+ interrupts/)) q += substr($0, RSTART); if (match($0, /[0-9]+ open/)) o += substr($0, RSTART)}
+      END {printf "Compared: %d instructions and traps, %d of them traps; %d interrupts, their handlers skipped; %d open values not compared (see compare_trace.py)\n", n, t, q, o}'
   sed -n 's/^TRACE   : \(.*\): same as Spike (\([0-9]*\) .*stopped at \(.*\))$/  \1: compared up to instruction \2; it stops at \3/p' $BUILD/spike/*.cmp | sort -u
   [ -z "$expected" ] || { echo "Expected to differ today:"; printf "$expected"; }
   if [ $surprises -gt 0 ]; then echo "SPIKE   : FAIL ($surprises unexpected differences, logs in sim/$BUILD/spike)"; return 1; fi
@@ -301,11 +341,66 @@ run_gl() {  # mode prog
   build_prog $prog
   cells="$SC_VERILOG/primitives.v $SC_VERILOG/sky130_fd_sc_hd.v"
   if [ $mode = ideal ]; then
-    iverilog -g2005 $GL_DEFS -DIDEAL -o $BUILD/tb_gl_ideal.vvp tb_soc.v $nl $cells
+    iverilog -g2005 $GL_DEFS -DIDEAL -o $BUILD/tb_gl_ideal.vvp tb_soc.v $DEVICES $nl $cells
   else
     iverilog -g2005 $GL_DEFS -o $BUILD/tb_gl_cached.vvp tb_soc.v models/dram.v $ROOT/rtl/soc/*.v $ROOT/rtl/mem/*.v $ROOT/rtl/accel/*.v $nl $cells $L1I $L1D $L1DATA $L2
   fi
   (cd $BUILD && vvp -n tb_gl_$mode.vvp +prog=../$ROOT/sw/$prog.hex) | quiet
+}
+
+# The Rust program types sw/rust/input.txt into the UART once it listens, and checks the RAM:
+# quick (1 MB, testbench models 2 MB) in both modes, or full (64 MB) on the cached SoC.
+run_rust() {  # [full]
+  make -s -C $ROOT/sw rust > /dev/null || { echo "RUST    : the program does not build (needs the"\
+    "riscv32im-unknown-none-elf target: rustup target add riscv32im-unknown-none-elf)"; return 1; }
+  # always with the flip-flop memories: the OpenRAM models would print millions of accesses
+  if [ "${1:-}" = full ]; then
+    SRAM_TECH=ff MEM_BITS=26 UART_RX=$ROOT/sw/rust/input.txt MAX_CYCLES=${MAX_CYCLES:-1500000000} ./run.sh cached rust_demo
+  else
+    for m in ideal cached; do
+      SRAM_TECH=ff MEM_BITS=21 UART_RX=$ROOT/sw/rust/input.txt MAX_CYCLES=${MAX_CYCLES:-40000000} ./run.sh $m rust_demo_quick \
+        || return 1
+    done
+  fi
+}
+
+# The dedicated Verilator program: always the flip-flop memories (the OpenRAM models print
+# every access), and an empty accelerator unless ACCEL=1 (it would be evaluated every cycle).
+build_harness() {
+  have_verilator || { echo "the harness needs Verilator 5"; exit 1; }
+  if [ "${ACCEL:-0}" = 1 ]; then accel="$ROOT/rtl/accel/*.v"; hdir=harness_accel; else accel="harness/accel_stub.v"; hdir=harness; fi
+  verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style \
+    -Wno-TIMESCALEMOD --top-module harness -CFLAGS "-O3 -march=native" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O2" -j 0 \
+    -Mdir $BUILD/$hdir -o Vharness \
+    harness/harness.v "$PWD/harness/main.cpp" $ROOT/rtl/soc/*.v $ROOT/rtl/mem/*.v $accel $CORE \
+    $ROOT/cache/output/l1i/l1i.v $ROOT/cache/output/l1d/l1d.v $ROOT/cache/output/l2/l2.v $ROOT/rtl/mem_ff/*.v \
+    > $BUILD/$hdir.log 2>&1 || { tail -20 $BUILD/$hdir.log; exit 1; }
+  HARNESS=$BUILD/$hdir/Vharness
+}
+
+# The harness boots the quick Rust program through the boot ROM, with the typed line
+run_harness_check() {
+  make -s -C $ROOT/sw rust_demo_quick.hex > /dev/null || return 1
+  build_harness
+  if $HARNESS --load 0x80000000 $ROOT/sw/rust_demo_quick.hex --input $ROOT/sw/rust/input.txt \
+       --max-cycles 40000000 > $BUILD/harness_check.log 2>&1; then
+    echo "HARNESS : PASS ($(grep -o 'after [0-9]* cycles.*' $BUILD/harness_check.log))"
+  else
+    tail -5 $BUILD/harness_check.log; echo "HARNESS : FAIL"; return 1
+  fi
+}
+
+run_uart() {
+  iverilog -g2005 -o $BUILD/tb_uart.vvp tb_uart.v $ROOT/rtl/soc/uart16550.v
+  (cd $BUILD && vvp -n tb_uart.vvp) | tee $BUILD/uart.log
+  grep -q '^PASS' $BUILD/uart.log
+}
+
+run_plic() {  # the SoC's size, then the largest
+  iverilog -g2005 -o $BUILD/tb_plic.vvp tb_plic.v $ROOT/rtl/soc/plic.v
+  iverilog -g2005 -Ptb_plic.NSRC=31 -Ptb_plic.NCTX=3 -Ptb_plic.PRIO_BITS=5 -o $BUILD/tb_plic31.vvp tb_plic.v $ROOT/rtl/soc/plic.v
+  (cd $BUILD && vvp -n tb_plic.vvp && vvp -n tb_plic31.vvp) | tee $BUILD/plic.log
+  [ "$(grep -c '^PASS' $BUILD/plic.log)" = 2 ]
 }
 
 run_divider() {
@@ -322,12 +417,17 @@ run_params() {
     (cd $BUILD && vvp -n tb_params_$w.vvp) | tee $BUILD/params_$w.log
     grep -q '^PASS' $BUILD/params_$w.log || bad_params="$bad_params unit$w"
   done
-  # 2. a program that expects other values than the defaults (RESET_PC 0x100, MTVEC_RESET 0x200)
+  # 2. a program that expects other values than the defaults (RESET_PC 0x8000_0100, MTVEC_RESET
+  #    0x8000_0200; PARAMS are decimal)
   for mode in ideal cached; do
-    PARAMS="RESET_PC=256 MTVEC_RESET=512 HART_ID=3 EN_M=0 EN_A=0" run_prog $mode test_params \
+    PARAMS="RESET_PC=2147483904 MTVEC_RESET=2147484160 HART_ID=3 EN_M=0 EN_A=0 EN_U=0" run_prog $mode test_params \
       || bad_params="$bad_params test_params($mode)"
   done
-  # 3. values the core cannot honour must stop the build with their own message
+  # 3. the boot ROM: a core that starts there, as the SoC does (RESET_PC 0x1000)
+  for mode in ideal cached; do
+    PARAMS="RESET_PC=4096" run_prog $mode test_boot || bad_params="$bad_params test_boot($mode)"
+  done
+  # 4. values the core cannot honour must stop the build with their own message
   while read value message; do
     if iverilog -g2005 -s riscv_module -Priscv_module.$value -o /dev/null $CORE > $BUILD/params_stop.log 2>&1; then
       echo "FAIL    : $value builds, but it must not"; bad_params="$bad_params $value"
@@ -340,7 +440,6 @@ run_params() {
   done <<EOF
 DATA_WIDTH=64 DATA_WIDTH_must_be_32
 EN_S=1 EN_S_supervisor_mode_is_not_built_yet
-EN_U=1 EN_U_user_mode_is_not_built_yet
 RESET_PC=258 RESET_PC_must_be_a_multiple_of_4
 MTVEC_RESET=513 MTVEC_RESET_must_be_a_multiple_of_4
 EOF
@@ -376,6 +475,11 @@ case "$1" in
   gl-all)    for p in test_core test_mem; do run_gl ideal $p; run_gl cached $p; done ;;
   l1d)    run_l1d ;;
   divider) run_divider ;;
+  uart)    run_uart ;;
+  rust)    run_rust "${2:-}" ;;
+  harness) shift; build_harness; $HARNESS "$@" ;;
+  harness-check) run_harness_check ;;
+  plic)    run_plic ;;
   params)  run_params ;;
   official) shift; run_official "$@" ;;
   spike)  shift; run_spike "$@" ;;
@@ -386,8 +490,10 @@ case "$1" in
     bad=""
     run_l1d     || bad="$bad l1d"
     run_divider || bad="$bad divider"
+    run_uart    || bad="$bad uart"
+    run_plic    || bad="$bad plic"
     run_params  || bad="$bad params"
-    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei; do
+    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei test_irq test_fault test_devices test_user; do
       run_prog ideal  $p || bad="$bad $p(ideal)"
       run_prog cached $p || bad="$bad $p(cached)"
       if diff -q $BUILD/${p}_ideal.regs $BUILD/${p}_cached.regs >/dev/null; then
@@ -399,6 +505,11 @@ case "$1" in
     done
     # accelerator (DMA) vs software: cached SoC only, about 850k cycles
     MAX_CYCLES=3000000 run_prog cached test_matmul || bad="$bad test_matmul"
+    # the bare-metal Rust program, with 1 MB of RAM tested (sim/run.sh rust full: all of it)
+    if rustup target list --installed 2>/dev/null | grep -q riscv32im-unknown-none-elf; then
+      run_rust || bad="$bad rust"
+      if have_verilator; then run_harness_check || bad="$bad harness"; fi
+    else echo "RUST    : skipped, no riscv32im-unknown-none-elf target (rustup target add ...)"; fi
     run_official || bad="$bad official"
     if have_spike; then
       run_spike      || bad="$bad spike"

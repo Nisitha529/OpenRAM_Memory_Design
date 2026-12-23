@@ -16,6 +16,10 @@
   in the memory stage, two cycles more than a load; the pipeline is held
   meanwhile. sc.w takes one extra cycle when it stores.
 
+  User mode (EN_U): mret with mstatus.MPP = 00 enters it; any trap returns to machine mode.
+  There, machine CSRs, mret, and wfi while mstatus.TW = 1 are illegal, cycle and instret
+  need their mcounteren bit, ecall has cause 8, and machine interrupts are always enabled.
+
   Traps (docs/core_roadmap_proposal.md, section 4): illegal instructions, ecall,
   ebreak, misaligned loads, stores and jump targets, and bad CSR accesses trap to
   mtvec. Faults are found by the end of execute and taken at the memory stage,
@@ -34,6 +38,19 @@
   fence.i commits in the memory stage like a CSR write: everything behind it is
   fetched again, and fencei tells the SoC to empty the instruction cache first.
 
+  Interrupts: irq_software, irq_timer and irq_external are mip's MSIP, MTIP and MEIP.
+  An interrupt is taken on the instruction in execute (rule 4, see controller.v).
+
+  Access faults (TRAP-7): the SoC knows its address map, the core does not.
+    ifault        - instrf was fetched from an address with nothing behind it: the
+                    instruction traps with cause 1 (instruction access fault), mtval = PC
+    daddr_mem     - memory is at dreq_addr: every access may go there
+    daddr_io      - a device is at dreq_addr: loads and stores, but no atomics
+    With neither, a load or lr.w traps with cause 5, a store, sc.w or amo*.w with cause
+    7 (mtval = the address), and its request never leaves. The core reads daddr_* only
+    in cycles when execute can move on, when dreq_addr is the execute stage's address.
+    With ifault = 0 and daddr_mem = 1 the core behaves as before.
+
   CACHE: extra ports for synchronous memories / caches (answer one cycle later).
     freeze        - hold the whole pipeline (a cache has not answered yet)
     imem_addr     - fetch address for the next cycle; instrf must hold its
@@ -45,7 +62,8 @@
   With freeze = 0 and the original combinational imem/dmem (pcf, aluresultm,
   memwritem ports) the core behaves exactly as before.
 
-  Parameters (the defaults give the RV32IMA core of the chip):
+  Parameters (the defaults give the core for Linux: RV32IMA with user mode; the chip was
+  built from an earlier version, without user mode):
     HART_ID       core ID, read as the mhartid CSR
     RESET_PC      address of the first instruction after reset
     MTVEC_RESET   trap handler address until software writes mtvec
@@ -54,7 +72,9 @@
     EN_TRACE      1 builds the trace port (trace.v): one record on trace_* for every
                   instruction that finishes or traps. With 0 the ports read zero
     EN_A          atomics; 0 removes them in the same way
-    EN_S EN_U     supervisor mode, user mode: not built yet, must be 0
+    EN_U          user mode (milestone 4): mret, ecall and the CSRs follow the current
+                  mode (csr.v, controller.v); 0 leaves only machine mode
+    EN_S          supervisor mode: not built yet, must be 0
     DATA_WIDTH    register and address width: must be 32. The trap logic, pipeline
                   registers, register file, muxes and immediates follow it. A
                   64-bit core also needs a 64-bit muldiv, atomic, load_extend
@@ -71,7 +91,7 @@ module riscv_module #(
   parameter EN_M = 1,
   parameter EN_A = 1,
   parameter EN_S = 0,
-  parameter EN_U = 0,
+  parameter EN_U = 1,
   parameter EN_TRACE = 0
 ) (
   input  clk,
@@ -93,11 +113,20 @@ module riscv_module #(
   output [DATA_WIDTH-1:0] dreq_wdata,
   output [DATA_WIDTH/8-1:0] dreq_wmask,
   output        fencei,
+  // interrupt inputs, from flip-flops in the SoC
+  input         irq_software,
+  input         irq_timer,
+  input         irq_external,
+  // what the SoC's address map says (access faults)
+  input         ifault,
+  input         daddr_mem,
+  input         daddr_io,
   // trace port (trace.v); all zero without EN_TRACE
   output trace_valid,
   output [DATA_WIDTH-1:0] trace_pc,
   output [31:0] trace_insn,
   output trace_trap,
+  output trace_interrupt,
   output [3:0] trace_cause,
   output [DATA_WIDTH-1:0] trace_tval,
   output [4:0] trace_rd,
@@ -118,9 +147,6 @@ module riscv_module #(
   end
   if (EN_S != 0) begin : g_check_s
     ERROR_riscv_module_EN_S_supervisor_mode_is_not_built_yet stop ();
-  end
-  if (EN_U != 0) begin : g_check_u
-    ERROR_riscv_module_EN_U_user_mode_is_not_built_yet stop ();
   end
   if (RESET_PC[1:0] != 2'b00) begin : g_check_reset_pc
     ERROR_riscv_module_RESET_PC_must_be_a_multiple_of_4 stop ();
@@ -155,9 +181,13 @@ module riscv_module #(
   wire [2:0]  funct3e, funct3w;
   wire        mule, dive, mdstall;   // M extension
   wire        validd, misal_e, tgtmis_e, csr_exists_e, csr_ro_e;   // traps
+  wire        csr_ok_e, priv_u, st_tw;                             // user mode
   wire        exc_e, redirect, trap_m, mret_m, commit_m, retire, csr_we, trap_now, mret_now;
-  wire [1:0]  tvalsel_e;
+  wire [2:0]  tvalsel_e;
+  wire        ifaultd;
   wire [3:0]  causem;
+  wire        intm, irq_e, irq_valid;   // interrupts
+  wire [3:0]  irq_code;
 
   // A extension. core_* are the memory stage's own signals; atomic.v turns them into
   // what the memory sees, and holds the core while an atomic needs another step.
@@ -222,10 +252,20 @@ module riscv_module #(
     .reset         (reset),
     .instr         (instrd),
     .validd        (validd),
+    .ifaultd       (ifaultd),
+    .daddr_mem     (daddr_mem),
+    .daddr_io      (daddr_io),
     .misal_e       (misal_e),
     .tgtmis_e      (tgtmis_e),
     .csr_exists_e  (csr_exists_e),
     .csr_ro_e      (csr_ro_e),
+    .csr_ok_e      (csr_ok_e),
+    .priv_u        (priv_u),
+    .st_tw         (st_tw),
+    .irq_valid     (irq_valid),
+    .irq_code      (irq_code),
+    .irq_e         (irq_e),
+    .intm          (intm),
     .exc_e         (exc_e),
     .tvalsel_e     (tvalsel_e),
     .redirect      (redirect),
@@ -315,10 +355,18 @@ module riscv_module #(
     .dive          (dive),
     .mdstall       (mdstall),
     .validd        (validd),
+    .ifaultd       (ifaultd),
     .misal_e       (misal_e),
     .tgtmis_e      (tgtmis_e),
     .csr_exists_e  (csr_exists_e),
     .csr_ro_e      (csr_ro_e),
+    .csr_ok_e      (csr_ok_e),
+    .priv_u        (priv_u),
+    .st_tw         (st_tw),
+    .irq_valid     (irq_valid),
+    .irq_code      (irq_code),
+    .irq_e         (irq_e),
+    .intm          (intm),
     .exc_e         (exc_e),
     .tvalsel_e     (tvalsel_e),
     .redirect      (redirect),
@@ -335,6 +383,10 @@ module riscv_module #(
     .ltue          (ltue),
     .pcf           (pcf),
     .instrf        (instrf),
+    .ifault        (ifault),
+    .irq_software  (irq_software),
+    .irq_timer     (irq_timer),
+    .irq_external  (irq_external),
     .instrd        (instrd),
     .aluresultm    (aluresultm),
     .writedatam    (core_writedatam),
@@ -365,6 +417,7 @@ module riscv_module #(
     .trace_pc       (trace_pc),
     .trace_insn     (trace_insn),
     .trace_trap     (trace_trap),
+    .trace_interrupt (trace_interrupt),
     .trace_cause    (trace_cause),
     .trace_tval     (trace_tval),
     .trace_rd       (trace_rd),

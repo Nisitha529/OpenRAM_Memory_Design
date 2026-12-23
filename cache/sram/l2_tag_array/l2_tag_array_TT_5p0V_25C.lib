@@ -58,8 +58,8 @@ library (l2_tag_array_TT_5p0V_25C_lib){
     type (data){
     base_type : array;
     data_type : bit;
-    bit_width : 20;
-    bit_from : 19;
+    bit_width : 36;
+    bit_from : 35;
     bit_to : 0;
     }
 
@@ -75,13 +75,13 @@ cell (l2_tag_array){
     memory(){ 
     type : ram;
     address_width : 5;
-    word_width : 20;
+    word_width : 36;
     }
     interface_timing : true;
     dont_use  : true;
     map_only   : true;
     dont_touch : true;
-    area : 565471.2000000001;
+    area : 785234.4;
 
     pg_pin(vdd) {
          voltage_name : VDD;
@@ -94,9 +94,9 @@ cell (l2_tag_array){
     }
 
     leakage_power () {
-      value : 0.000987;
+      value : 0.001515;
     }
-    cell_leakage_power : 0.000987;
+    cell_leakage_power : 0.001515;
     bus(din0){
         bus_type  : data; 
         direction  : input; 
@@ -105,7 +105,7 @@ cell (l2_tag_array){
             address : addr0; 
             clocked_on  : clk0; 
         }
-        pin(din0[19:0]){
+        pin(din0[35:0]){
         timing(){ 
             timing_type : setup_rising; 
             related_pin  : "clk0"; 
@@ -213,39 +213,39 @@ cell (l2_tag_array){
         internal_power(){
             when : "!csb0"; 
             rise_power(scalar){
-                values("1.586908e+01");
+                values("1.759594e+01");
             }
             fall_power(scalar){
-                values("1.586908e+01");
+                values("1.759594e+01");
             }
         }
         internal_power(){
             when : "csb0"; 
             rise_power(scalar){
-                values("1.586908e+01");
+                values("1.759594e+01");
             }
             fall_power(scalar){
-                values("1.586908e+01");
+                values("1.759594e+01");
             }
         }
         timing(){ 
             timing_type : "min_pulse_width"; 
             related_pin  : clk0; 
             rise_constraint(scalar) {
-                values("3.1645"); 
+                values("3.467"); 
             }
             fall_constraint(scalar) {
-                values("3.1645"); 
+                values("3.467"); 
             }
          }
         timing(){ 
             timing_type : "minimum_period"; 
             related_pin  : clk0; 
             rise_constraint(scalar) {
-                values("6.329"); 
+                values("6.934"); 
             }
             fall_constraint(scalar) {
-                values("6.329"); 
+                values("6.934"); 
             }
          }
     }
@@ -258,20 +258,20 @@ cell (l2_tag_array){
         memory_read(){ 
             address : addr1; 
         }
-        pin(dout1[19:0]){
+        pin(dout1[35:0]){
         timing(){ 
             timing_sense : non_unate; 
             related_pin : "clk1"; 
             timing_type : falling_edge; 
             cell_rise(CELL_TABLE) {
-            values("1.62, 1.638, 1.711",\
-                   "1.62, 1.638, 1.711",\
-                   "1.62, 1.638, 1.711");
+            values("1.784, 1.802, 1.874",\
+                   "1.784, 1.802, 1.874",\
+                   "1.784, 1.802, 1.874");
             }
             cell_fall(CELL_TABLE) {
-            values("1.62, 1.638, 1.711",\
-                   "1.62, 1.638, 1.711",\
-                   "1.62, 1.638, 1.711");
+            values("1.784, 1.802, 1.874",\
+                   "1.784, 1.802, 1.874",\
+                   "1.784, 1.802, 1.874");
             }
             rise_transition(CELL_TABLE) {
             values("0.006, 0.008, 0.015",\
@@ -364,39 +364,39 @@ cell (l2_tag_array){
         internal_power(){
             when : "!csb1"; 
             rise_power(scalar){
-                values("1.586908e+01");
+                values("1.759594e+01");
             }
             fall_power(scalar){
-                values("1.586908e+01");
+                values("1.759594e+01");
             }
         }
         internal_power(){
             when : "csb1"; 
             rise_power(scalar){
-                values("1.586908e+01");
+                values("1.759594e+01");
             }
             fall_power(scalar){
-                values("1.586908e+01");
+                values("1.759594e+01");
             }
         }
         timing(){ 
             timing_type : "min_pulse_width"; 
             related_pin  : clk1; 
             rise_constraint(scalar) {
-                values("3.1645"); 
+                values("3.467"); 
             }
             fall_constraint(scalar) {
-                values("3.1645"); 
+                values("3.467"); 
             }
          }
         timing(){ 
             timing_type : "minimum_period"; 
             related_pin  : clk1; 
             rise_constraint(scalar) {
-                values("6.329"); 
+                values("6.934"); 
             }
             fall_constraint(scalar) {
-                values("6.329"); 
+                values("6.934"); 
             }
          }
     }

@@ -24,8 +24,8 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   wire \$127 ;
   wire \$129 ;
   wire \$130 ;
-  wire [4:0] \$131 ;
-  wire [5:0] \$133 ;
+  wire [5:0] \$131 ;
+  wire [6:0] \$133 ;
   wire \$137 ;
   wire \$139 ;
   wire \$14 ;
@@ -40,7 +40,7 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   wire \$154 ;
   wire \$156 ;
   wire \$158 ;
-  wire [4:0] \$16 ;
+  wire [5:0] \$16 ;
   wire \$160 ;
   wire \$162 ;
   wire \$164 ;
@@ -51,7 +51,7 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   wire [127:0] \$174 ;
   wire [1:0] \$175 ;
   wire [9:0] \$177 ;
-  wire [5:0] \$18 ;
+  wire [6:0] \$18 ;
   wire \$180 ;
   wire \$182 ;
   wire [127:0] \$184 ;
@@ -232,10 +232,10 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   wire \$499 ;
   wire \$5 ;
   wire \$501 ;
-  wire [7:0] \$503 ;
-  wire [4:0] \$504 ;
-  wire [7:0] \$507 ;
-  wire [4:0] \$508 ;
+  wire [15:0] \$503 ;
+  wire [5:0] \$504 ;
+  wire [15:0] \$507 ;
+  wire [5:0] \$508 ;
   wire \$51 ;
   wire \$511 ;
   wire \$513 ;
@@ -307,8 +307,8 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   wire \$73 ;
   wire \$75 ;
   wire \$76 ;
-  wire [4:0] \$77 ;
-  wire [5:0] \$79 ;
+  wire [5:0] \$77 ;
+  wire [6:0] \$79 ;
   wire \$83 ;
   wire \$85 ;
   wire \$87 ;
@@ -319,8 +319,8 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   wire \$95 ;
   wire \$97 ;
   wire \$99 ;
-  input [13:0] addr;
-  wire [13:0] addr;
+  input [21:0] addr;
+  wire [21:0] addr;
   input clk;
   wire clk;
   input csb;
@@ -345,8 +345,8 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   reg [127:0] dout;
   input flush;
   wire flush;
-  output [12:0] main_addr;
-  reg [12:0] main_addr;
+  output [20:0] main_addr;
+  reg [20:0] main_addr;
   output main_csb;
   reg main_csb;
   output [255:0] main_din;
@@ -367,14 +367,14 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   reg stall;
   reg [3:0] state = 4'h0;
   reg [3:0] state_next;
-  reg [7:0] tag = 8'h00;
-  reg [7:0] tag_next;
+  reg [15:0] tag = 16'h0000;
+  reg [15:0] tag_next;
   reg [4:0] tag_read_addr0;
   reg tag_read_csb0;
-  wire [19:0] tag_read_dout0;
+  wire [35:0] tag_read_dout0;
   reg [4:0] tag_write_addr0;
   reg tag_write_csb0;
-  reg [19:0] tag_write_din0;
+  reg [35:0] tag_write_din0;
   reg [4:0] use_read_addr0;
   reg use_read_csb0;
   wire [1:0] use_read_dout0;
@@ -388,14 +388,14 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   reg web_reg = 1'h0;
   reg web_reg_next;
   assign \$9  = ~  main_stall;
-  assign \$99  = tag_read_dout0[9] &  tag_read_dout0[8];
+  assign \$99  = tag_read_dout0[17] &  tag_read_dout0[16];
   assign \$101  = ~  use_read_dout0[1];
-  assign \$103  = tag_read_dout0[19] &  tag_read_dout0[18];
-  assign \$105  = tag_read_dout0[7:0] ==  tag;
-  assign \$107  = tag_read_dout0[9] &  \$105 ;
+  assign \$103  = tag_read_dout0[35] &  tag_read_dout0[34];
+  assign \$105  = tag_read_dout0[15:0] ==  tag;
+  assign \$107  = tag_read_dout0[17] &  \$105 ;
   assign \$109  = set ==  addr[5:1];
-  assign \$111  = tag_read_dout0[17:10] ==  tag;
-  assign \$113  = tag_read_dout0[19] &  \$111 ;
+  assign \$111  = tag_read_dout0[33:18] ==  tag;
+  assign \$113  = tag_read_dout0[35] &  \$111 ;
   assign \$115  = set ==  addr[5:1];
   assign \$117  = ~  main_stall;
   assign \$119  = ~  main_stall;
@@ -404,250 +404,250 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   assign \$125  = ~  main_stall;
   assign \$127  = |  set;
   assign \$12  = set +  1'h1;
-  assign \$131  = way *  4'ha;
-  assign \$133  = \$131  +  4'h8;
+  assign \$131  = way *  5'h12;
+  assign \$133  = \$131  +  5'h10;
   assign \$130  = tag_read_dout0 >> \$133 ;
   assign \$129  = ~  \$130 ;
   assign \$137  = ~  main_stall;
   assign \$139  = \$129  |  \$137 ;
   assign \$142  = way +  1'h1;
   assign \$144  = ~  use_read_dout0[0];
-  assign \$146  = tag_read_dout0[9] &  tag_read_dout0[8];
+  assign \$146  = tag_read_dout0[17] &  tag_read_dout0[16];
   assign \$148  = ~  use_read_dout0[1];
-  assign \$150  = tag_read_dout0[19] &  tag_read_dout0[18];
-  assign \$152  = tag_read_dout0[7:0] ==  tag;
-  assign \$154  = tag_read_dout0[9] &  \$152 ;
-  assign \$156  = tag_read_dout0[17:10] ==  tag;
-  assign \$158  = tag_read_dout0[19] &  \$156 ;
-  assign \$160  = tag_read_dout0[7:0] ==  tag;
-  assign \$162  = tag_read_dout0[9] &  \$160 ;
-  assign \$164  = tag_read_dout0[17:10] ==  tag;
-  assign \$166  = tag_read_dout0[19] &  \$164 ;
+  assign \$150  = tag_read_dout0[35] &  tag_read_dout0[34];
+  assign \$152  = tag_read_dout0[15:0] ==  tag;
+  assign \$154  = tag_read_dout0[17] &  \$152 ;
+  assign \$156  = tag_read_dout0[33:18] ==  tag;
+  assign \$158  = tag_read_dout0[35] &  \$156 ;
+  assign \$160  = tag_read_dout0[15:0] ==  tag;
+  assign \$162  = tag_read_dout0[17] &  \$160 ;
+  assign \$164  = tag_read_dout0[33:18] ==  tag;
+  assign \$166  = tag_read_dout0[35] &  \$164 ;
   assign \$168  = ~  main_stall;
-  assign \$16  = way *  4'ha;
-  assign \$170  = tag_read_dout0[7:0] ==  tag;
-  assign \$172  = tag_read_dout0[9] &  \$170 ;
+  assign \$16  = way *  5'h12;
+  assign \$170  = tag_read_dout0[15:0] ==  tag;
+  assign \$172  = tag_read_dout0[17] &  \$170 ;
   assign \$175  = 1'h0 +  offset;
   assign \$177  = \$175  *  8'h80;
   assign \$174  = data_read_dout0 >> \$177 ;
-  assign \$180  = tag_read_dout0[17:10] ==  tag;
-  assign \$182  = tag_read_dout0[19] &  \$180 ;
+  assign \$180  = tag_read_dout0[33:18] ==  tag;
+  assign \$182  = tag_read_dout0[35] &  \$180 ;
   assign \$185  = 1'h0 +  offset;
   assign \$187  = \$185  *  8'h80;
   assign \$184  = data_read_dout1 >> \$187 ;
-  assign \$18  = \$16  +  4'h8;
+  assign \$18  = \$16  +  5'h10;
   assign \$190  = ~  main_stall;
   assign \$193  = 1'h0 +  offset;
   assign \$195  = \$193  *  8'h80;
   assign \$192  = main_dout >> \$195 ;
   assign \$198  = ~  main_stall;
-  assign \$1  = tag_read_dout0[7:0] ==  tag;
+  assign \$1  = tag_read_dout0[15:0] ==  tag;
   assign \$15  = tag_read_dout0 >> \$18 ;
-  assign \$200  = tag_read_dout0[8] &  \$198 ;
+  assign \$200  = tag_read_dout0[16] &  \$198 ;
   assign \$202  = ~  main_stall;
-  assign \$204  = tag_read_dout0[18] &  \$202 ;
-  assign \$206  = tag_read_dout0[7:0] ==  tag;
-  assign \$208  = tag_read_dout0[9] &  \$206 ;
+  assign \$204  = tag_read_dout0[34] &  \$202 ;
+  assign \$206  = tag_read_dout0[15:0] ==  tag;
+  assign \$208  = tag_read_dout0[17] &  \$206 ;
   assign \$14  = ~  \$15 ;
   assign \$210  = ~  web_reg;
-  assign \$212  = tag_read_dout0[17:10] ==  tag;
-  assign \$214  = tag_read_dout0[19] &  \$212 ;
+  assign \$212  = tag_read_dout0[33:18] ==  tag;
+  assign \$214  = tag_read_dout0[35] &  \$212 ;
   assign \$216  = ~  web_reg;
   assign \$218  = ~  main_stall;
   assign \$220  = ~  main_stall;
-  assign \$222  = tag_read_dout0[8] &  \$220 ;
+  assign \$222  = tag_read_dout0[16] &  \$220 ;
   assign \$224  = ~  main_stall;
-  assign \$226  = tag_read_dout0[18] &  \$224 ;
-  assign \$228  = tag_read_dout0[7:0] ==  tag;
+  assign \$226  = tag_read_dout0[34] &  \$224 ;
+  assign \$228  = tag_read_dout0[15:0] ==  tag;
   assign \$22  = ~  main_stall;
-  assign \$230  = tag_read_dout0[9] &  \$228 ;
+  assign \$230  = tag_read_dout0[17] &  \$228 ;
   assign \$232  = ~  web_reg;
-  assign \$234  = tag_read_dout0[17:10] ==  tag;
-  assign \$236  = tag_read_dout0[19] &  \$234 ;
+  assign \$234  = tag_read_dout0[33:18] ==  tag;
+  assign \$236  = tag_read_dout0[35] &  \$234 ;
   assign \$238  = ~  web_reg;
   assign \$240  = ~  main_stall;
   assign \$242  = ~  main_stall;
-  assign \$244  = tag_read_dout0[8] &  \$242 ;
+  assign \$244  = tag_read_dout0[16] &  \$242 ;
   assign \$246  = ~  main_stall;
-  assign \$248  = tag_read_dout0[18] &  \$246 ;
+  assign \$248  = tag_read_dout0[34] &  \$246 ;
   assign \$24  = \$14  |  \$22 ;
-  assign \$250  = tag_read_dout0[7:0] ==  tag;
-  assign \$252  = tag_read_dout0[9] &  \$250 ;
+  assign \$250  = tag_read_dout0[15:0] ==  tag;
+  assign \$252  = tag_read_dout0[17] &  \$250 ;
   assign \$254  = ~  web_reg;
-  assign \$256  = tag_read_dout0[17:10] ==  tag;
-  assign \$258  = tag_read_dout0[19] &  \$256 ;
+  assign \$256  = tag_read_dout0[33:18] ==  tag;
+  assign \$258  = tag_read_dout0[35] &  \$256 ;
   assign \$260  = ~  web_reg;
   assign \$262  = ~  main_stall;
   assign \$264  = ~  web_reg;
   assign \$266  = ~  web_reg;
-  assign \$268  = tag_read_dout0[7:0] ==  tag;
-  assign \$270  = tag_read_dout0[9] &  \$268 ;
+  assign \$268  = tag_read_dout0[15:0] ==  tag;
+  assign \$270  = tag_read_dout0[17] &  \$268 ;
   assign \$272  = ~  web_reg;
   assign \$274  = ~  main_stall;
-  assign \$276  = tag_read_dout0[7:0] ==  tag;
-  assign \$278  = tag_read_dout0[9] &  \$276 ;
+  assign \$276  = tag_read_dout0[15:0] ==  tag;
+  assign \$278  = tag_read_dout0[17] &  \$276 ;
   assign \$280  = ~  web_reg;
   assign \$282  = ~  main_stall;
-  assign \$284  = tag_read_dout0[7:0] ==  tag;
-  assign \$286  = tag_read_dout0[9] &  \$284 ;
+  assign \$284  = tag_read_dout0[15:0] ==  tag;
+  assign \$286  = tag_read_dout0[17] &  \$284 ;
   assign \$288  = ~  web_reg;
   assign \$28  = \$24  &  \$26 ;
   assign \$290  = ~  main_stall;
   assign \$292  = ~  web_reg;
-  assign \$294  = tag_read_dout0[17:10] ==  tag;
-  assign \$296  = tag_read_dout0[19] &  \$294 ;
+  assign \$294  = tag_read_dout0[33:18] ==  tag;
+  assign \$296  = tag_read_dout0[35] &  \$294 ;
   assign \$298  = ~  web_reg;
   assign \$300  = ~  main_stall;
-  assign \$302  = tag_read_dout0[17:10] ==  tag;
-  assign \$304  = tag_read_dout0[19] &  \$302 ;
+  assign \$302  = tag_read_dout0[33:18] ==  tag;
+  assign \$304  = tag_read_dout0[35] &  \$302 ;
   assign \$306  = ~  web_reg;
   assign \$308  = ~  main_stall;
-  assign \$310  = tag_read_dout0[17:10] ==  tag;
-  assign \$312  = tag_read_dout0[19] &  \$310 ;
+  assign \$310  = tag_read_dout0[33:18] ==  tag;
+  assign \$312  = tag_read_dout0[35] &  \$310 ;
   assign \$314  = ~  web_reg;
   assign \$316  = ~  main_stall;
   assign \$318  = ~  web_reg;
   assign \$31  = set +  1'h1;
-  assign \$320  = ~  tag_read_dout0[18];
+  assign \$320  = ~  tag_read_dout0[34];
   assign \$322  = ~  main_stall;
   assign \$324  = \$320  |  \$322 ;
-  assign \$326  = tag_read_dout0[7:0] ==  tag;
-  assign \$328  = tag_read_dout0[9] &  \$326 ;
-  assign \$330  = tag_read_dout0[17:10] ==  tag;
-  assign \$332  = tag_read_dout0[19] &  \$330 ;
+  assign \$326  = tag_read_dout0[15:0] ==  tag;
+  assign \$328  = tag_read_dout0[17] &  \$326 ;
+  assign \$330  = tag_read_dout0[33:18] ==  tag;
+  assign \$332  = tag_read_dout0[35] &  \$330 ;
   assign \$334  = ~  main_stall;
-  assign \$336  = ~  tag_read_dout0[18];
+  assign \$336  = ~  tag_read_dout0[34];
   assign \$338  = ~  main_stall;
-  assign \$33  = tag_read_dout0[7:0] ==  tag;
+  assign \$33  = tag_read_dout0[15:0] ==  tag;
   assign \$340  = \$336  |  \$338 ;
   assign \$343  = set +  1'h1;
-  assign \$345  = tag_read_dout0[7:0] ==  tag;
-  assign \$347  = tag_read_dout0[9] &  \$345 ;
-  assign \$349  = tag_read_dout0[17:10] ==  tag;
-  assign \$351  = tag_read_dout0[19] &  \$349 ;
+  assign \$345  = tag_read_dout0[15:0] ==  tag;
+  assign \$347  = tag_read_dout0[17] &  \$345 ;
+  assign \$349  = tag_read_dout0[33:18] ==  tag;
+  assign \$351  = tag_read_dout0[35] &  \$349 ;
   assign \$353  = ~  main_stall;
-  assign \$355  = ~  tag_read_dout0[18];
+  assign \$355  = ~  tag_read_dout0[34];
   assign \$357  = ~  main_stall;
-  assign \$35  = tag_read_dout0[9] &  \$33 ;
+  assign \$35  = tag_read_dout0[17] &  \$33 ;
   assign \$359  = \$355  |  \$357 ;
-  assign \$361  = tag_read_dout0[7:0] ==  tag;
-  assign \$363  = tag_read_dout0[9] &  \$361 ;
-  assign \$365  = tag_read_dout0[17:10] ==  tag;
-  assign \$367  = tag_read_dout0[19] &  \$365 ;
+  assign \$361  = tag_read_dout0[15:0] ==  tag;
+  assign \$363  = tag_read_dout0[17] &  \$361 ;
+  assign \$365  = tag_read_dout0[33:18] ==  tag;
+  assign \$367  = tag_read_dout0[35] &  \$365 ;
   assign \$369  = ~  main_stall;
-  assign \$371  = ~  tag_read_dout0[18];
+  assign \$371  = ~  tag_read_dout0[34];
   assign \$373  = ~  main_stall;
   assign \$375  = \$371  |  \$373 ;
   assign \$378  = set +  1'h1;
-  assign \$37  = tag_read_dout0[17:10] ==  tag;
-  assign \$380  = tag_read_dout0[7:0] ==  tag;
-  assign \$382  = tag_read_dout0[9] &  \$380 ;
-  assign \$384  = tag_read_dout0[17:10] ==  tag;
-  assign \$386  = tag_read_dout0[19] &  \$384 ;
+  assign \$37  = tag_read_dout0[33:18] ==  tag;
+  assign \$380  = tag_read_dout0[15:0] ==  tag;
+  assign \$382  = tag_read_dout0[17] &  \$380 ;
+  assign \$384  = tag_read_dout0[33:18] ==  tag;
+  assign \$386  = tag_read_dout0[35] &  \$384 ;
   assign \$388  = ~  main_stall;
-  assign \$390  = ~  tag_read_dout0[18];
+  assign \$390  = ~  tag_read_dout0[34];
   assign \$392  = ~  main_stall;
   assign \$394  = \$390  |  \$392 ;
-  assign \$396  = tag_read_dout0[7:0] ==  tag;
-  assign \$398  = tag_read_dout0[9] &  \$396 ;
-  assign \$3  = tag_read_dout0[9] &  \$1 ;
-  assign \$39  = tag_read_dout0[19] &  \$37 ;
-  assign \$400  = tag_read_dout0[17:10] ==  tag;
-  assign \$402  = tag_read_dout0[19] &  \$400 ;
+  assign \$396  = tag_read_dout0[15:0] ==  tag;
+  assign \$398  = tag_read_dout0[17] &  \$396 ;
+  assign \$3  = tag_read_dout0[17] &  \$1 ;
+  assign \$39  = tag_read_dout0[35] &  \$37 ;
+  assign \$400  = tag_read_dout0[33:18] ==  tag;
+  assign \$402  = tag_read_dout0[35] &  \$400 ;
   assign \$404  = ~  main_stall;
-  assign \$406  = ~  tag_read_dout0[18];
+  assign \$406  = ~  tag_read_dout0[34];
   assign \$408  = ~  main_stall;
   assign \$410  = \$406  |  \$408 ;
   assign \$413  = set +  1'h1;
-  assign \$415  = tag_read_dout0[7:0] ==  tag;
-  assign \$417  = tag_read_dout0[9] &  \$415 ;
+  assign \$415  = tag_read_dout0[15:0] ==  tag;
+  assign \$417  = tag_read_dout0[17] &  \$415 ;
   assign \$41  = ~  main_stall;
-  assign \$419  = tag_read_dout0[17:10] ==  tag;
-  assign \$421  = tag_read_dout0[19] &  \$419 ;
+  assign \$419  = tag_read_dout0[33:18] ==  tag;
+  assign \$421  = tag_read_dout0[35] &  \$419 ;
   assign \$423  = ~  main_stall;
   assign \$425  = ~  main_stall;
-  assign \$427  = tag_read_dout0[8] &  \$425 ;
+  assign \$427  = tag_read_dout0[16] &  \$425 ;
   assign \$429  = ~  main_stall;
-  assign \$431  = tag_read_dout0[18] &  \$429 ;
+  assign \$431  = tag_read_dout0[34] &  \$429 ;
   assign \$433  = ~  main_stall;
   assign \$435  = ~  use_read_dout0[0];
-  assign \$437  = tag_read_dout0[9] &  tag_read_dout0[8];
-  assign \$43  = tag_read_dout0[7:0] ==  tag;
+  assign \$437  = tag_read_dout0[17] &  tag_read_dout0[16];
+  assign \$43  = tag_read_dout0[15:0] ==  tag;
   assign \$439  = ~  use_read_dout0[1];
-  assign \$441  = tag_read_dout0[19] &  tag_read_dout0[18];
-  assign \$443  = tag_read_dout0[7:0] ==  tag;
-  assign \$445  = tag_read_dout0[9] &  \$443 ;
-  assign \$447  = tag_read_dout0[17:10] ==  tag;
-  assign \$449  = tag_read_dout0[19] &  \$447 ;
+  assign \$441  = tag_read_dout0[35] &  tag_read_dout0[34];
+  assign \$443  = tag_read_dout0[15:0] ==  tag;
+  assign \$445  = tag_read_dout0[17] &  \$443 ;
+  assign \$447  = tag_read_dout0[33:18] ==  tag;
+  assign \$449  = tag_read_dout0[35] &  \$447 ;
   assign \$451  = ~  main_stall;
   assign \$453  = ~  main_stall;
   assign \$455  = ~  main_stall;
   assign \$457  = ~  main_stall;
-  assign \$45  = tag_read_dout0[9] &  \$43 ;
-  assign \$459  = tag_read_dout0[8] &  \$457 ;
+  assign \$45  = tag_read_dout0[17] &  \$43 ;
+  assign \$459  = tag_read_dout0[16] &  \$457 ;
   assign \$461  = ~  main_stall;
-  assign \$463  = tag_read_dout0[18] &  \$461 ;
+  assign \$463  = tag_read_dout0[34] &  \$461 ;
   assign \$465  = ~  main_stall;
   assign \$467  = ~  use_read_dout0[0];
-  assign \$469  = tag_read_dout0[9] &  tag_read_dout0[8];
+  assign \$469  = tag_read_dout0[17] &  tag_read_dout0[16];
   assign \$471  = ~  use_read_dout0[1];
-  assign \$473  = tag_read_dout0[19] &  tag_read_dout0[18];
+  assign \$473  = tag_read_dout0[35] &  tag_read_dout0[34];
   assign \$475  = ~  main_stall;
   assign \$477  = ~  main_stall;
-  assign \$47  = tag_read_dout0[17:10] ==  tag;
+  assign \$47  = tag_read_dout0[33:18] ==  tag;
   assign \$479  = ~  main_stall;
   assign \$481  = ~  main_stall;
-  assign \$483  = tag_read_dout0[8] &  \$481 ;
+  assign \$483  = tag_read_dout0[16] &  \$481 ;
   assign \$485  = ~  main_stall;
-  assign \$487  = tag_read_dout0[18] &  \$485 ;
+  assign \$487  = tag_read_dout0[34] &  \$485 ;
   assign \$489  = ~  main_stall;
   assign \$491  = ~  use_read_dout0[0];
-  assign \$493  = tag_read_dout0[9] &  tag_read_dout0[8];
+  assign \$493  = tag_read_dout0[17] &  tag_read_dout0[16];
   assign \$495  = ~  use_read_dout0[1];
-  assign \$497  = tag_read_dout0[19] &  tag_read_dout0[18];
-  assign \$49  = tag_read_dout0[19] &  \$47 ;
+  assign \$497  = tag_read_dout0[35] &  tag_read_dout0[34];
+  assign \$49  = tag_read_dout0[35] &  \$47 ;
   assign \$499  = ~  main_stall;
   assign \$501  = ~  main_stall;
-  assign \$504  = way *  4'ha;
+  assign \$504  = way *  5'h12;
   assign \$503  = tag_read_dout0 >> \$504 ;
-  assign \$508  = way *  4'ha;
+  assign \$508  = way *  5'h12;
   assign \$507  = tag_read_dout0 >> \$508 ;
   assign \$511  = ~  main_stall;
   assign \$513  = ~  main_stall;
-  assign \$515  = tag_read_dout0[8] &  \$513 ;
+  assign \$515  = tag_read_dout0[16] &  \$513 ;
   assign \$517  = ~  main_stall;
   assign \$51  = ~  main_stall;
-  assign \$519  = tag_read_dout0[18] &  \$517 ;
+  assign \$519  = tag_read_dout0[34] &  \$517 ;
   assign \$521  = ~  main_stall;
   assign \$523  = ~  use_read_dout0[0];
-  assign \$525  = tag_read_dout0[9] &  tag_read_dout0[8];
+  assign \$525  = tag_read_dout0[17] &  tag_read_dout0[16];
   assign \$527  = ~  use_read_dout0[1];
-  assign \$529  = tag_read_dout0[19] &  tag_read_dout0[18];
+  assign \$529  = tag_read_dout0[35] &  tag_read_dout0[34];
   assign \$531  = ~  main_stall;
-  assign \$533  = tag_read_dout0[7:0] ==  tag;
-  assign \$535  = tag_read_dout0[9] &  \$533 ;
-  assign \$537  = tag_read_dout0[17:10] ==  tag;
-  assign \$53  = tag_read_dout0[7:0] ==  tag;
-  assign \$539  = tag_read_dout0[19] &  \$537 ;
+  assign \$533  = tag_read_dout0[15:0] ==  tag;
+  assign \$535  = tag_read_dout0[17] &  \$533 ;
+  assign \$537  = tag_read_dout0[33:18] ==  tag;
+  assign \$53  = tag_read_dout0[15:0] ==  tag;
+  assign \$539  = tag_read_dout0[35] &  \$537 ;
   assign \$541  = ~  main_stall;
-  assign \$543  = tag_read_dout0[7:0] ==  tag;
-  assign \$545  = tag_read_dout0[9] &  \$543 ;
-  assign \$547  = tag_read_dout0[17:10] ==  tag;
-  assign \$549  = tag_read_dout0[19] &  \$547 ;
+  assign \$543  = tag_read_dout0[15:0] ==  tag;
+  assign \$545  = tag_read_dout0[17] &  \$543 ;
+  assign \$547  = tag_read_dout0[33:18] ==  tag;
+  assign \$549  = tag_read_dout0[35] &  \$547 ;
   assign \$551  = ~  main_stall;
-  assign \$553  = tag_read_dout0[7:0] ==  tag;
-  assign \$555  = tag_read_dout0[9] &  \$553 ;
+  assign \$553  = tag_read_dout0[15:0] ==  tag;
+  assign \$555  = tag_read_dout0[17] &  \$553 ;
   assign \$558  = use_read_dout0[0] >  use_read_dout0[0];
-  assign \$55  = tag_read_dout0[9] &  \$53 ;
+  assign \$55  = tag_read_dout0[17] &  \$53 ;
   assign \$560  = use_read_dout0[0] -  \$558 ;
   assign \$563  = use_read_dout0[1] >  use_read_dout0[0];
   assign \$565  = use_read_dout0[1] -  \$563 ;
-  assign \$567  = tag_read_dout0[17:10] ==  tag;
-  assign \$569  = tag_read_dout0[19] &  \$567 ;
+  assign \$567  = tag_read_dout0[33:18] ==  tag;
+  assign \$569  = tag_read_dout0[35] &  \$567 ;
   assign \$572  = use_read_dout0[0] >  use_read_dout0[1];
   assign \$574  = use_read_dout0[0] -  \$572 ;
   assign \$577  = use_read_dout0[1] >  use_read_dout0[1];
-  assign \$57  = tag_read_dout0[17:10] ==  tag;
+  assign \$57  = tag_read_dout0[33:18] ==  tag;
   assign \$579  = use_read_dout0[1] -  \$577 ;
   assign \$581  = ~  main_stall;
   assign \$584  = use_read_dout0 >> way;
@@ -656,28 +656,28 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   assign \$591  = use_read_dout0 >> way;
   assign \$593  = use_read_dout0[1] >  \$591 ;
   assign \$595  = use_read_dout0[1] -  \$593 ;
-  assign \$597  = tag_read_dout0[7:0] ==  tag;
-  assign \$5  = tag_read_dout0[17:10] ==  tag;
-  assign \$59  = tag_read_dout0[19] &  \$57 ;
-  assign \$599  = tag_read_dout0[9] &  \$597 ;
-  assign \$601  = tag_read_dout0[17:10] ==  tag;
-  assign \$603  = tag_read_dout0[19] &  \$601 ;
+  assign \$597  = tag_read_dout0[15:0] ==  tag;
+  assign \$5  = tag_read_dout0[33:18] ==  tag;
+  assign \$59  = tag_read_dout0[35] &  \$57 ;
+  assign \$599  = tag_read_dout0[17] &  \$597 ;
+  assign \$601  = tag_read_dout0[33:18] ==  tag;
+  assign \$603  = tag_read_dout0[35] &  \$601 ;
   assign \$605  = ~  main_stall;
-  assign \$607  = tag_read_dout0[7:0] ==  tag;
-  assign \$609  = tag_read_dout0[9] &  \$607 ;
-  assign \$611  = tag_read_dout0[17:10] ==  tag;
-  assign \$613  = tag_read_dout0[19] &  \$611 ;
+  assign \$607  = tag_read_dout0[15:0] ==  tag;
+  assign \$609  = tag_read_dout0[17] &  \$607 ;
+  assign \$611  = tag_read_dout0[33:18] ==  tag;
+  assign \$613  = tag_read_dout0[35] &  \$611 ;
   assign \$615  = ~  main_stall;
   assign \$61  = ~  main_stall;
-  assign \$63  = tag_read_dout0[7:0] ==  tag;
-  assign \$65  = tag_read_dout0[9] &  \$63 ;
-  assign \$67  = tag_read_dout0[17:10] ==  tag;
-  assign \$69  = tag_read_dout0[19] &  \$67 ;
+  assign \$63  = tag_read_dout0[15:0] ==  tag;
+  assign \$65  = tag_read_dout0[17] &  \$63 ;
+  assign \$67  = tag_read_dout0[33:18] ==  tag;
+  assign \$69  = tag_read_dout0[35] &  \$67 ;
   assign \$71  = ~  main_stall;
   assign \$73  = set ==  5'h1f;
-  assign \$77  = way *  4'ha;
-  assign \$7  = tag_read_dout0[19] &  \$5 ;
-  assign \$79  = \$77  +  4'h8;
+  assign \$77  = way *  5'h12;
+  assign \$7  = tag_read_dout0[35] &  \$5 ;
+  assign \$79  = \$77  +  5'h10;
   assign \$76  = tag_read_dout0 >> \$79 ;
   assign \$75  = ~  \$76 ;
   assign \$83  = ~  main_stall;
@@ -1148,26 +1148,26 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   end
   always @* begin
     if (\$auto$verilog_backend.cc:2189:dump_module$8 ) begin end
-    tag_write_din0 = 20'h00000;
+    tag_write_din0 = 36'h000000000;
     casez (state)
       4'h0:
-          tag_write_din0 = 20'h00000;
+          tag_write_din0 = 36'h000000000;
       4'h1:
           casez (way)
             1'h0:
                 casez (\$244 )
                   1'h1:
                     begin
-                      tag_write_din0[19:10] = tag_read_dout0[19:10];
-                      tag_write_din0[9:0] = { 2'h2, tag_read_dout0[7:0] };
+                      tag_write_din0[35:18] = tag_read_dout0[35:18];
+                      tag_write_din0[17:0] = { 2'h2, tag_read_dout0[15:0] };
                     end
                 endcase
             1'h1:
                 casez (\$248 )
                   1'h1:
                     begin
-                      tag_write_din0[9:0] = tag_read_dout0[9:0];
-                      tag_write_din0[19:10] = { 2'h2, tag_read_dout0[17:10] };
+                      tag_write_din0[17:0] = tag_read_dout0[17:0];
+                      tag_write_din0[35:18] = { 2'h2, tag_read_dout0[33:18] };
                     end
                 endcase
           endcase
@@ -1180,8 +1180,8 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
                 casez (\$254 )
                   1'h1:
                     begin
-                      tag_write_din0[19:10] = tag_read_dout0[19:10];
-                      tag_write_din0[9:0] = { 2'h3, tag };
+                      tag_write_din0[35:18] = tag_read_dout0[35:18];
+                      tag_write_din0[17:0] = { 2'h3, tag };
                     end
                 endcase
           endcase
@@ -1190,8 +1190,8 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
                 casez (\$260 )
                   1'h1:
                     begin
-                      tag_write_din0[9:0] = tag_read_dout0[9:0];
-                      tag_write_din0[19:10] = { 2'h3, tag };
+                      tag_write_din0[17:0] = tag_read_dout0[17:0];
+                      tag_write_din0[35:18] = { 2'h3, tag };
                     end
                 endcase
           endcase
@@ -1204,13 +1204,13 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
                 casez (way)
                   1'h0:
                     begin
-                      tag_write_din0[19:10] = tag_read_dout0[19:10];
-                      tag_write_din0[9:0] = { 1'h1, \$264 , tag };
+                      tag_write_din0[35:18] = tag_read_dout0[35:18];
+                      tag_write_din0[17:0] = { 1'h1, \$264 , tag };
                     end
                   1'h1:
                     begin
-                      tag_write_din0[9:0] = tag_read_dout0[9:0];
-                      tag_write_din0[19:10] = { 1'h1, \$266 , tag };
+                      tag_write_din0[17:0] = tag_read_dout0[17:0];
+                      tag_write_din0[35:18] = { 1'h1, \$266 , tag };
                     end
                 endcase
           endcase
@@ -1940,7 +1940,7 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
   end
   always @* begin
     if (\$auto$verilog_backend.cc:2189:dump_module$8 ) begin end
-    main_addr = 13'h0000;
+    main_addr = 21'h000000;
     casez (state)
       4'h0:
           ;
@@ -1949,12 +1949,12 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
             1'h0:
                 casez (\$483 )
                   1'h1:
-                      main_addr = { tag_read_dout0[7:0], set };
+                      main_addr = { tag_read_dout0[15:0], set };
                 endcase
             1'h1:
                 casez (\$487 )
                   1'h1:
-                      main_addr = { tag_read_dout0[17:10], set };
+                      main_addr = { tag_read_dout0[33:18], set };
                 endcase
           endcase
       4'h2:
@@ -1967,7 +1967,7 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
                   1'h1:
                       casez (\$493 )
                         1'h1:
-                            main_addr = { tag_read_dout0[7:0], set };
+                            main_addr = { tag_read_dout0[15:0], set };
                         default:
                             main_addr = { tag, set };
                       endcase
@@ -1976,7 +1976,7 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
                   1'h1:
                       casez (\$497 )
                         1'h1:
-                            main_addr = { tag_read_dout0[17:10], set };
+                            main_addr = { tag_read_dout0[33:18], set };
                         default:
                             main_addr = { tag, set };
                       endcase
@@ -2254,27 +2254,27 @@ module l2(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, flush,
       4'h1:
           ;
       4'h2:
-          tag_next = addr[13:6];
+          tag_next = addr[21:6];
       4'h3:
         begin
           casez (\$3 )
             1'h1:
-                tag_next = addr[13:6];
+                tag_next = addr[21:6];
           endcase
           casez (\$7 )
             1'h1:
-                tag_next = addr[13:6];
+                tag_next = addr[21:6];
           endcase
         end
       4'h7:
           casez (\$9 )
             1'h1:
-                tag_next = addr[13:6];
+                tag_next = addr[21:6];
           endcase
     endcase
     casez (rst)
       1'h1:
-          tag_next = 8'h00;
+          tag_next = 16'h0000;
     endcase
   end
   always @* begin

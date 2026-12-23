@@ -3,9 +3,12 @@
 // Run both widths with sim/run.sh params.
 //
 //   csr         every one of the 4096 addresses: does it exist, is it read-only;
+//               mip and the pending interrupt (enable bits, MIE, priority, cause in mcause);
 //               reset values, the writable bits of each register, a trap and mret with
 //               all address bits set, the counters and their high words
 //   misa        all 16 combinations of EN_M, EN_A, EN_S, EN_U
+//   user mode   a csr with EN_U = 1: MPP, MPRV, TW, mcounteren, the mode across trap and mret,
+//               what user mode may read, machine interrupts in user mode
 //   controller  all 8 combinations of EN_M, EN_A, EN_S against a list of instructions.
 //               The encodings come from the GNU assembler, not from the RTL.
 //
@@ -37,7 +40,10 @@ module tb_params #(parameter W = 32);
 
   // ---------------- csr ----------------
   reg  [11:0]  raddr = 0, waddr = 0;
-  reg          commit_m = 0, retire = 0, we = 0, trap = 0, mret = 0;
+  reg          commit_m = 0, retire = 0, we = 0, trap = 0, mret = 0, intr = 0;
+  reg          irq_s = 0, irq_t = 0, irq_e = 0;
+  wire         irq_valid;
+  wire [3:0]   irq_code;
   reg  [W-1:0] wdata = 0, epc = 0, tval = 0;
   reg  [3:0]   cause = 0;
   wire [W-1:0] rdata, mtvec, mepc;
@@ -46,7 +52,8 @@ module tb_params #(parameter W = 32);
   csr #(.DATA_WIDTH(W), .HART_ID(HART), .MTVEC_RESET(MTVEC)) u_csr (
     .clk(clk), .reset(reset), .raddr(raddr), .rdata(rdata), .exists(exists), .readonly(readonly),
     .commit_m(commit_m), .retire(retire), .we(we), .waddr(waddr), .wdata(wdata),
-    .trap(trap), .cause(cause), .epc(epc), .tval(tval), .mret(mret), .mtvec(mtvec), .mepc(mepc)
+    .trap(trap), .cause(cause), .epc(epc), .tval(tval), .mret(mret), .mtvec(mtvec), .mepc(mepc),
+    .intr(intr), .irq_software(irq_s), .irq_timer(irq_t), .irq_external(irq_e), .irq_valid(irq_valid), .irq_code(irq_code)
   );
 
   function listed(input [11:0] a);
@@ -80,6 +87,32 @@ module tb_params #(parameter W = 32);
     end
   endtask
 
+  // ---------------- user mode (EN_U = 1) ----------------
+  reg  [11:0]  u_raddr = 0, u_waddr = 0;
+  reg          u_we = 0, u_trap = 0, u_mret = 0, u_irq_t = 0;
+  reg  [W-1:0] u_wdata = 0;
+  wire [W-1:0] u_rdata;
+  wire         u_exists, u_priv_u, u_allowed, u_irq_valid;
+  csr #(.DATA_WIDTH(W), .EN_U(1)) u_csru (
+    .clk(clk), .reset(reset), .raddr(u_raddr), .rdata(u_rdata), .exists(u_exists), .readonly(),
+    .commit_m(1'b0), .retire(1'b0), .we(u_we), .waddr(u_waddr), .wdata(u_wdata),
+    .trap(u_trap), .cause(4'd8), .epc(ZERO), .tval(ZERO), .mret(u_mret), .mtvec(), .mepc(),
+    .intr(1'b0), .irq_software(1'b0), .irq_timer(u_irq_t), .irq_external(1'b0), .irq_valid(u_irq_valid),
+    .irq_code(), .priv_u(u_priv_u), .tw(), .allowed(u_allowed)
+  );
+  task uwrite(input [11:0] a, input [W-1:0] v);
+    begin @(negedge clk); u_we = 1; u_waddr = a; u_wdata = v; @(negedge clk); u_we = 0; end
+  endtask
+  task ureads(input [8*40-1:0] what, input [11:0] a, input [W-1:0] want);
+    begin u_raddr = a; #1; same(what, u_rdata, want); end
+  endtask
+  task uallowed(input [8*40-1:0] what, input [11:0] a, input want);
+    begin u_raddr = a; #1; same(what, u_allowed, want); end
+  endtask
+  task upulse(input t);              // 1: a trap, 0: mret
+    begin @(negedge clk); u_trap = t; u_mret = ~t; @(negedge clk); u_trap = 0; u_mret = 0; end
+  endtask
+
   // ---------------- misa, all combinations ----------------
   wire [W-1:0] misa [0:15];
   genvar g;
@@ -88,7 +121,8 @@ module tb_params #(parameter W = 32);
       csr #(.DATA_WIDTH(W), .EN_M(g & 1), .EN_A((g >> 1) & 1), .EN_S((g >> 2) & 1), .EN_U((g >> 3) & 1)) u (
         .clk(clk), .reset(reset), .raddr(12'h301), .rdata(misa[g]), .exists(), .readonly(),
         .commit_m(1'b0), .retire(1'b0), .we(1'b0), .waddr(12'd0), .wdata(ZERO),
-        .trap(1'b0), .cause(4'd0), .epc(ZERO), .tval(ZERO), .mret(1'b0), .mtvec(), .mepc()
+        .trap(1'b0), .cause(4'd0), .epc(ZERO), .tval(ZERO), .mret(1'b0), .mtvec(), .mepc(),
+        .intr(1'b0), .irq_software(1'b0), .irq_timer(1'b0), .irq_external(1'b0), .irq_valid(), .irq_code()
       );
     end
   endgenerate
@@ -99,13 +133,14 @@ module tb_params #(parameter W = 32);
   generate
     for (g = 0; g < 8; g = g + 1) begin : g_ctl
       controller #(.DATA_WIDTH(W), .EN_M(g & 1), .EN_A((g >> 1) & 1), .EN_S((g >> 2) & 1)) u (
-        .clk(clk), .reset(reset), .instr(instr), .validd(1'b1), .eqe(1'b0), .lte(1'b0), .ltue(1'b0),
+        .clk(clk), .reset(reset), .instr(instr), .validd(1'b1), .ifaultd(1'b0), .eqe(1'b0), .lte(1'b0), .ltue(1'b0),
+        .daddr_mem(1'b1), .daddr_io(1'b0), .csr_ok_e(1'b1), .priv_u(1'b0), .st_tw(1'b0),
         .flushe(1'b0), .freeze(1'b0), .mdstall(1'b0), .misal_e(1'b0), .tgtmis_e(1'b0),
         .csr_exists_e(1'b1), .csr_ro_e(1'b0), .mule(), .dive(), .resultsrce0(), .resultsrcw(),
         .memwritee(), .memreade(), .memwritem(), .memreadm(), .pcjalsrce(), .pcsrce(), .alusrcae(),
         .alusrcbe(), .regwritem(), .regwritew(), .immsrcd(), .alucontrole(), .funct3e(), .funct3w(),
         .exc_e(), .tvalsel_e(), .redirect(), .trap_m(), .mret_m(), .causem(), .commit_m(), .retire(),
-        .csr_we(), .trap_now(), .mret_now()
+        .csr_we(), .trap_now(), .mret_now(), .irq_valid(1'b0), .irq_code(4'd0), .irq_e(), .intm()
       );
       assign legal[g] = u.legal;
     end
@@ -212,10 +247,77 @@ module tb_params #(parameter W = 32);
       reads("cycle after the carry", 12'hC00, c0[W-1:0] + 2);
     end
 
+    // mip and the pending interrupt: every input and enable combination. Pending needs
+    // the input, its enable bit in mie and mstatus.MIE; external before software before timer.
+    for (i = 0; i < 64; i = i + 1) begin
+      @(negedge clk);
+      {irq_e, irq_s, irq_t} = i[2:0];
+      we = 1; waddr = 12'h304; wdata = {i[5], 3'd0, i[4], 3'd0, i[3], 3'd0};   // mie: MEIE MTIE MSIE
+      @(negedge clk); waddr = 12'h300; wdata = 'h8;                              // MIE = 1
+      @(negedge clk); we = 0;
+      @(negedge clk);                                                            // irq_* follow one cycle late
+      reads("mip", 12'h344, {irq_e, 3'd0, irq_t, 3'd0, irq_s, 3'd0});
+      same("irq_valid", irq_valid, (irq_e & i[5]) | (irq_t & i[4]) | (irq_s & i[3]));
+      if (irq_valid)
+        same("irq_code", irq_code, (irq_e & i[5]) ? 11 : (irq_s & i[3]) ? 3 : 7);
+      write(12'h300, ZERO);                                                      // MIE = 0
+      @(negedge clk);
+      same("irq_valid with MIE = 0", irq_valid, 0);
+    end
+    {irq_e, irq_s, irq_t} = 3'b000;
+    // a trap marked as an interrupt sets the top bit of mcause
+    @(negedge clk); trap = 1; intr = 1; cause = 4'd7;
+    @(negedge clk); trap = 0; intr = 0;
+    reads("mcause after an interrupt", 12'h342, ~(ONES >> 1) | 'd7);
+
     // misa: bit 0 A, 8 I, 12 M, 18 S, 20 U
     for (i = 0; i < 16; i = i + 1)
       same("misa", misa[i], big | 'h100 | (i[0] << 12) | (i[1] << 0) | (i[2] << 18) | (i[3] << 20));
     if (W == 32) same("misa for Linux (PRIV-5)", misa[15], 'h4014_1101);
+
+    // user mode: MPP holds 11 or 00, MPRV and TW are stored, mcounteren, the mode itself,
+    // what user mode may read, machine interrupts in user mode
+    ureads("U: mstatus after reset", 12'h300, 'h1800);
+    same("U: machine mode after reset", u_priv_u, 0);
+    u_raddr = 12'h306; #1; same("U: mcounteren exists", u_exists, 1);
+    ureads("U: mcounteren after reset", 12'h306, ZERO);
+    uwrite(12'h306, ONES);   ureads("U: mcounteren bits", 12'h306, 'h7);
+    uwrite(12'h300, 'h0800); ureads("U: MPP 01 becomes 00", 12'h300, ZERO);
+    uwrite(12'h300, 'h1000); ureads("U: MPP 10 becomes 00", 12'h300, ZERO);
+    uwrite(12'h300, ONES);   ureads("U: mstatus writable bits", 12'h300, 'h221888);
+    uwrite(12'h300, 'h20000);                                     // MPRV = 1, MPP = user
+    upulse(0);
+    same("U: mret enters user mode", u_priv_u, 1);
+    ureads("U: mret clears MPRV, MPP = user", 12'h300, 'h80);
+    uallowed("U: no mstatus in user mode", 12'h300, 0);
+    uallowed("U: no mcycle in user mode", 12'hB00, 0);
+    uallowed("U: cycle with CY", 12'hC00, 1);
+    uallowed("U: instret with IR", 12'hC02, 1);
+    if (W == 32) begin
+      uallowed("U: cycleh with CY", 12'hC80, 1);
+      uallowed("U: instreth with IR", 12'hC82, 1);
+    end
+    uallowed("U: time is not here", 12'hC01, 0);
+    uwrite(12'h306, 'h4);                                         // IR only
+    uallowed("U: cycle without CY", 12'hC00, 0);
+    uallowed("U: instret with IR alone", 12'hC02, 1);
+    uwrite(12'h306, ZERO);
+    uallowed("U: instret without IR", 12'hC02, 0);
+    uwrite(12'h304, 'h80);                                        // MTIE; MIE is 0
+    u_irq_t = 1;
+    repeat (2) @(negedge clk);
+    same("U: machine interrupts always on in user mode", u_irq_valid, 1);
+    upulse(1);                                                    // trap from user mode
+    same("U: a trap enters machine mode", u_priv_u, 0);
+    ureads("U: MPP = 00 after a trap from user mode", 12'h300, ZERO);
+    @(negedge clk);
+    same("U: machine mode with MIE = 0: no interrupt", u_irq_valid, 0);
+    u_irq_t = 0;
+    upulse(1);                                                    // trap from machine mode
+    ureads("U: MPP = 11 after a trap from machine mode", 12'h300, 'h1800);
+    upulse(0);
+    same("U: mret with MPP = 11 stays in machine mode", u_priv_u, 0);
+    ureads("U: MPP = user after that mret", 12'h300, 'h80);
 
     // legal instructions, from the GNU assembler
     check(32'h00158503, B, "lb");

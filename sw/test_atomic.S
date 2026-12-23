@@ -16,7 +16,7 @@
 // it is not zero (then clears it), else behind the trapping instruction.
 #include "common.h"
 
-#define BUF   0x20000
+#define BUF   (RAM_BASE + 0x20000)
 
 // a value in memory, one amo, then: old value in rd, new value in memory
 .macro AMO op, mem, reg, new, num

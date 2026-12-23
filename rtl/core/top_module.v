@@ -27,7 +27,13 @@ module top_module (
     .dreq_re     (),
     .dreq_addr   (),
     .dreq_wdata  (),
-    .fencei      ()
+    .fencei      (),
+    .irq_software (1'b0),
+    .irq_timer    (1'b0),
+    .irq_external (1'b0),
+    .ifault       (1'b0),            // the old memories: everything is memory
+    .daddr_mem    (1'b1),
+    .daddr_io     (1'b0)
   );
 
   imem imem_inst (

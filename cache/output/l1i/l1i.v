@@ -59,8 +59,8 @@ module l1i(main_addr, main_dout, main_stall, clk, rst, csb, addr, dout, stall, m
   wire \$94 ;
   wire \$96 ;
   wire \$98 ;
-  input [15:0] addr;
-  wire [15:0] addr;
+  input [23:0] addr;
+  wire [23:0] addr;
   input clk;
   wire clk;
   input csb;
@@ -73,8 +73,8 @@ module l1i(main_addr, main_dout, main_stall, clk, rst, csb, addr, dout, stall, m
   reg [127:0] data_write_din0;
   output [31:0] dout;
   reg [31:0] dout;
-  output [13:0] main_addr;
-  reg [13:0] main_addr;
+  output [21:0] main_addr;
+  reg [21:0] main_addr;
   output main_csb;
   reg main_csb;
   input [127:0] main_dout;
@@ -91,38 +91,38 @@ module l1i(main_addr, main_dout, main_stall, clk, rst, csb, addr, dout, stall, m
   reg stall;
   reg [3:0] state = 4'h0;
   reg [3:0] state_next;
-  reg [8:0] tag = 9'h000;
-  reg [8:0] tag_next;
+  reg [16:0] tag = 17'h00000;
+  reg [16:0] tag_next;
   reg [4:0] tag_read_addr0;
   reg tag_read_csb0;
-  wire [9:0] tag_read_dout0;
+  wire [17:0] tag_read_dout0;
   reg [4:0] tag_write_addr0;
   reg tag_write_csb0;
-  reg [9:0] tag_write_din0;
-  assign \$100  = tag_read_dout0[9] &  \$98 ;
+  reg [17:0] tag_write_din0;
+  assign \$100  = tag_read_dout0[17] &  \$98 ;
   assign \$102  = ~  main_stall;
   assign \$104  = ~  main_stall;
   assign \$106  = ~  main_stall;
-  assign \$10  = tag_read_dout0[8:0] ==  tag;
-  assign \$12  = tag_read_dout0[9] &  \$10 ;
+  assign \$10  = tag_read_dout0[16:0] ==  tag;
+  assign \$12  = tag_read_dout0[17] &  \$10 ;
   assign \$14  = ~  main_stall;
-  assign \$16  = tag_read_dout0[8:0] ==  tag;
-  assign \$18  = tag_read_dout0[9] &  \$16 ;
-  assign \$1  = tag_read_dout0[8:0] ==  tag;
+  assign \$16  = tag_read_dout0[16:0] ==  tag;
+  assign \$18  = tag_read_dout0[17] &  \$16 ;
+  assign \$1  = tag_read_dout0[16:0] ==  tag;
   assign \$20  = ~  main_stall;
   assign \$22  = set ==  5'h1f;
   assign \$24  = ~  csb;
-  assign \$26  = tag_read_dout0[8:0] ==  tag;
-  assign \$28  = tag_read_dout0[9] &  \$26 ;
+  assign \$26  = tag_read_dout0[16:0] ==  tag;
+  assign \$28  = tag_read_dout0[17] &  \$26 ;
   assign \$30  = ~  main_stall;
   assign \$32  = ~  main_stall;
   assign \$34  = set ==  addr[6:2];
-  assign \$36  = tag_read_dout0[8:0] ==  tag;
-  assign \$38  = tag_read_dout0[9] &  \$36 ;
-  assign \$3  = tag_read_dout0[9] &  \$1 ;
+  assign \$36  = tag_read_dout0[16:0] ==  tag;
+  assign \$38  = tag_read_dout0[17] &  \$36 ;
+  assign \$3  = tag_read_dout0[17] &  \$1 ;
   assign \$40  = ~  main_stall;
-  assign \$42  = tag_read_dout0[8:0] ==  tag;
-  assign \$44  = tag_read_dout0[9] &  \$42 ;
+  assign \$42  = tag_read_dout0[16:0] ==  tag;
+  assign \$44  = tag_read_dout0[17] &  \$42 ;
   assign \$47  = 1'h0 +  offset;
   assign \$49  = \$47  *  6'h20;
   assign \$46  = data_read_dout0 >> \$49 ;
@@ -137,21 +137,21 @@ module l1i(main_addr, main_dout, main_stall, clk, rst, csb, addr, dout, stall, m
   assign \$66  = ~  main_stall;
   assign \$68  = ~  main_stall;
   assign \$70  = ~  main_stall;
-  assign \$72  = tag_read_dout0[8:0] ==  tag;
-  assign \$74  = tag_read_dout0[9] &  \$72 ;
+  assign \$72  = tag_read_dout0[16:0] ==  tag;
+  assign \$74  = tag_read_dout0[17] &  \$72 ;
   assign \$76  = ~  main_stall;
-  assign \$78  = tag_read_dout0[8:0] ==  tag;
-  assign \$80  = tag_read_dout0[9] &  \$78 ;
+  assign \$78  = tag_read_dout0[16:0] ==  tag;
+  assign \$80  = tag_read_dout0[17] &  \$78 ;
   assign \$82  = ~  main_stall;
-  assign \$84  = tag_read_dout0[8:0] ==  tag;
-  assign \$86  = tag_read_dout0[9] &  \$84 ;
+  assign \$84  = tag_read_dout0[16:0] ==  tag;
+  assign \$86  = tag_read_dout0[17] &  \$84 ;
   assign \$88  = ~  main_stall;
   assign \$8  = set +  1'h1;
-  assign \$90  = tag_read_dout0[8:0] ==  tag;
-  assign \$92  = tag_read_dout0[9] &  \$90 ;
+  assign \$90  = tag_read_dout0[16:0] ==  tag;
+  assign \$92  = tag_read_dout0[17] &  \$90 ;
   assign \$94  = ~  main_stall;
   assign \$96  = ~  main_stall;
-  assign \$98  = tag_read_dout0[8:0] ==  tag;
+  assign \$98  = tag_read_dout0[16:0] ==  tag;
   always @(posedge clk)
     state <= state_next;
   always @(posedge clk)
@@ -220,10 +220,10 @@ module l1i(main_addr, main_dout, main_stall, clk, rst, csb, addr, dout, stall, m
   end
   always @* begin
     if (\$auto$verilog_backend.cc:2189:dump_module$5 ) begin end
-    tag_write_din0 = 10'h000;
+    tag_write_din0 = 18'h00000;
     casez (state)
       4'h0:
-          tag_write_din0 = 10'h000;
+          tag_write_din0 = 18'h00000;
       4'h2:
           ;
       4'h3:
@@ -442,7 +442,7 @@ module l1i(main_addr, main_dout, main_stall, clk, rst, csb, addr, dout, stall, m
   end
   always @* begin
     if (\$auto$verilog_backend.cc:2189:dump_module$5 ) begin end
-    main_addr = 14'h0000;
+    main_addr = 22'h000000;
     casez (state)
       4'h0:
           ;
@@ -467,21 +467,21 @@ module l1i(main_addr, main_dout, main_stall, clk, rst, csb, addr, dout, stall, m
       4'h0:
           ;
       4'h2:
-          tag_next = addr[15:7];
+          tag_next = addr[23:7];
       4'h3:
           casez (\$3 )
             1'h1:
-                tag_next = addr[15:7];
+                tag_next = addr[23:7];
           endcase
       4'h7:
           casez (\$5 )
             1'h1:
-                tag_next = addr[15:7];
+                tag_next = addr[23:7];
           endcase
     endcase
     casez (rst)
       1'h1:
-          tag_next = 9'h000;
+          tag_next = 17'h00000;
     endcase
   end
   always @* begin

@@ -11,11 +11,11 @@
 // Cycle counts go to the perf slots: Perf[2n] software, Perf[2n+1] accelerator.
 #include "common.h"
 
-#define A_BASE    0x10000          // int32 A[M][K]
-#define B_BASE    0x10400          // int32 B[K][P]
-#define C_BASE    0x11000          // int64 C[M][P]   written by the accelerator
-#define CREF_BASE 0x12000          // int64 CREF[M][P] written by software
-#define PERF_BASE 0x3ff10
+#define A_BASE    (RAM_BASE + 0x10000)         // int32 A[M][K]
+#define B_BASE    (RAM_BASE + 0x10400)         // int32 B[K][P]
+#define C_BASE    (RAM_BASE + 0x11000)         // int64 C[M][P]   written by the accelerator
+#define CREF_BASE (RAM_BASE + 0x12000)         // int64 CREF[M][P] written by software
+#define PERF_BASE (RAM_BASE + 0x3ff10)
 #define ACC       0x40000000       // matmul_accel registers
 #define SYS       0x40010000       // SYSCTRL: maintenance (0), cycle counter (4)
 #define MARKER    0xdeadbeef

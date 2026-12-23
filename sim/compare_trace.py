@@ -9,10 +9,12 @@ instruction bits, register write and memory access, and every trap the same
 cause, PC and tval. The first difference ends the comparison, with the
 instructions that led to it. Exit code: 0 if the two agree.
 
-Three things may differ without an error, because the specification leaves them open:
+Some values may differ without an error, because the specification leaves them open
+or because only real devices know them:
   - the cycle counter: Spike has no pipeline, so its cycles are not ours
   - mtval after an ebreak: the core must write 0, Spike writes the PC
   - mvendorid, marchid and mimpid: they name the maker of the core
+  - loads from devices (outside the 256 KB of memory), and mip
 The script follows such a value through registers, memory and CSRs and does not
 compare it or anything computed from it, and it counts what it left out. If a
 branch on such a value sends the two different ways, there is nothing left to
@@ -21,6 +23,15 @@ compare: the comparison stops there without an error, and says so. It also stops
   - at an sc.w that works on the core and fails on Spike: Spike also drops its reservation
     at a wfi and every 5000 instructions, and the specification allows that. The script
     keeps its own record of the reservation: an sc.w that works without one is an error
+  - at an sc.w that fails on the core because an interrupt (which Spike did not take)
+    dropped the reservation after the lr.w
+
+Interrupts: Spike runs without devices, so it never takes one. When the core does, the
+script checks that it was taken on the instruction Spike runs next, skips the handler
+up to its mret, and expects the core to go on exactly there, with nothing changed: the
+handlers of our programs leave no trace. Afterwards the core's instret is Spike's plus
+the handler instructions skipped, and mstatus, mepc, mcause and mtval are open until the
+next exception sets them again.
 """
 import re
 import sys
@@ -28,16 +39,23 @@ from collections import deque
 
 CYCLE_CSRS = {0xB00, 0xB80, 0xC00, 0xC80}
 ID_CSRS = {0xF11, 0xF12, 0xF13}
-ALWAYS_OPEN = CYCLE_CSRS | ID_CSRS
+MIP = 0x344
+ALWAYS_OPEN = CYCLE_CSRS | ID_CSRS | {MIP}
+INSTRET_LOW, INSTRET_HIGH = {0xC02, 0xB02}, {0xC82, 0xB82}
+AFTER_INTERRUPT = {0x300, 0x341, 0x342, 0x343}     # mstatus (MPIE), mepc, mcause, mtval
+RAM_BASE, RAM_END = 0x80000000, 0x84000000          # loads outside come from devices
+MRET = 0x30200073
 MCOUNTINHIBIT = 0x320
 MTVAL = 0x343
 SHOW = 8                                   # instructions shown before a difference
 SPLIT = "a branch on an open value"        # reasons to stop without an error
 ABSENT = "mcountinhibit, which the core does not have"
 SC_FAILED = "an sc.w that Spike made fail"
+SC_INTERRUPTED = "an sc.w that failed because an interrupt came after its lr.w"
 
 COMMIT = re.compile(r"core +\d+: (\d) 0x([0-9a-f]+) \(0x([0-9a-f]+)\)(.*)")
 TRAP = re.compile(r"core +\d+: exception trap_(\w+), epc 0x([0-9a-f]+)")
+INTERRUPT = re.compile(r"core +\d+: interrupt (\w+), epc 0x([0-9a-f]+)")
 TVAL = re.compile(r"core +\d+: +tval 0x([0-9a-f]+)")
 DISASM = re.compile(r"core +\d+: 0x([0-9a-f]+) \(0x[0-9a-f]+\) (.*)")
 REG = re.compile(r" x(\d+) +0x([0-9a-f]+)")
@@ -46,8 +64,8 @@ MEM = re.compile(r" mem 0x([0-9a-f]+)(?: 0x([0-9a-f]+))?")
 
 def records(path):
     """Yield ('commit', pc, insn, (rd, value) or None, address read or None,
-    (address, data, bytes) written or None, text) and ('trap', pc, cause name, tval, text).
-    An amo*.w reads and writes."""
+    (address, data, bytes) written or None, text), ('trap', pc, cause name, tval, text) and
+    ('interrupt', pc, cause name, 0, text). An amo*.w reads and writes."""
     trap, text = None, ""
     with open(path) as f:
         for line in f:
@@ -73,6 +91,10 @@ def records(path):
             if m:
                 trap = (int(m[2], 16), m[1])
                 continue
+            m = INTERRUPT.match(line)
+            if m:
+                yield ("interrupt", int(m[2], 16), m[1], 0, text)
+                continue
             m = DISASM.match(line)
             if m:
                 text = m[2].strip()
@@ -87,6 +109,8 @@ class OpenValues:
         self.regs, self.mem, self.csrs = set(), set(), set(ALWAYS_OPEN)
         self.path = False                  # the last instruction branched on an open value
         self.reservation = None            # address of the last lr.w, if an sc.w may still use it
+        self.offset = 0                    # handler instructions the core ran and Spike did not
+        self.lost = False                  # an interrupt dropped the reservation since the lr.w
 
     def store(self, write, is_open):
         for i in range(write[2] if write else 0):
@@ -101,7 +125,7 @@ class OpenValues:
         if op == 0x03:                                     # load
             size = 1 << (f3 & 3)
             address = rs1
-            data = rs1 or (read is not None and any(read + i in self.mem for i in range(size)))
+            data = rs1 or (read is not None and (not RAM_BASE <= read < RAM_END or any(read + i in self.mem for i in range(size))))
         elif op == 0x23:                                   # store
             address, stored = rs1, rs2
             self.store(write, stored)
@@ -116,12 +140,16 @@ class OpenValues:
             data = rs1 or rs2
         elif op == 0x73 and f3:                            # CSR instruction
             csr = insn >> 20
-            data = csr in self.csrs
+            data = csr in self.csrs or (self.offset and csr in INSTRET_LOW | INSTRET_HIGH)
             source = rs1 if f3 < 4 else False
             writes = f3 & 3 == 1 or insn >> 15 & 31 != 0
             if writes and csr not in ALWAYS_OPEN:
                 new = source or (f3 & 3 != 1 and data)
-                (self.csrs.add if new else self.csrs.discard)(csr)
+                same = INSTRET_LOW if csr in INSTRET_LOW else INSTRET_HIGH if csr in INSTRET_HIGH else {csr}
+                for c in same:                             # instret and minstret are one counter
+                    (self.csrs.add if new else self.csrs.discard)(c)
+                if csr in INSTRET_LOW:
+                    self.offset = 0                        # from now on both count from the same value
         if rd and op not in (0x23, 0x63):
             (self.regs.add if data else self.regs.discard)(rd)
         return address, data, stored
@@ -132,6 +160,8 @@ def show(record):
         return "nothing: the log ends here"
     if record[0] == "trap":
         return "pc %08x  trap %s, tval %08x" % (record[1], record[2], record[3])
+    if record[0] == "interrupt":
+        return "pc %08x  interrupt %s" % (record[1], record[2])
     _, pc, insn, reg, read, write, _ = record
     out = "pc %08x  insn %08x" % (pc, insn)
     if reg:
@@ -158,7 +188,7 @@ def difference(core, spike, values):
         return "different PC"
     if core[0] == "trap":
         values[1].reservation = None
-        values[1].csrs.discard(MTVAL)
+        values[1].csrs -= AFTER_INTERRUPT              # an exception sets them the same way in both
         if core[2] != spike[2]:
             return "different trap cause"
         if core[3] != spike[3]:
@@ -170,14 +200,21 @@ def difference(core, spike, values):
     if core[2] != spike[2]:
         return "different instruction at the same PC"
     if core[2] & 0x7F == 0x2F and core[2] >> 27 == 2:      # lr.w
-        values[1].reservation = core[4]
+        values[1].reservation, values[1].lost = core[4], False
     if core[2] & 0x7F == 0x2F and core[2] >> 27 == 3:      # sc.w
         reserved, values[1].reservation = values[1].reservation, None
         if core[5] and core[5][0] != reserved:
             return "sc.w stored without a reservation"
         if core[5] and not spike[5]:
             return SC_FAILED
+        if spike[5] and not core[5] and values[1].lost:
+            return SC_INTERRUPTED
+    offset = values[1].offset
+    counter_open = core[2] >> 20 in values[1].csrs      # instret itself open (an open value written)
     address, data, stored = values[1].step(core[2], core[4], core[5])
+    if (offset and not counter_open and core[2] & 0x7F == 0x73 and core[2] >> 12 & 7 and core[2] >> 20 in INSTRET_LOW
+            and core[3] and spike[3] and core[3][1] != (spike[3][1] + offset) & 0xFFFFFFFF):
+        return "instret is not Spike's plus the %d handler instructions skipped" % offset
     if (core[3] is None) != (spike[3] is None) or (core[3] and core[3][0] != spike[3][0]):
         return "different destination register"
     if (core[4] is None) != (spike[4] is None) or (core[5] is None) != (spike[5] is None):
@@ -199,17 +236,51 @@ def difference(core, spike, values):
     return None
 
 
+def skip_handler(core_records, epc):
+    """Skip an interrupt handler: up to the first record at epc after an mret.
+    Returns (that record or None, instructions skipped, problem or None)."""
+    count, after_mret = 0, False
+    for record in core_records:
+        if after_mret and record[1] == epc:
+            return record, count, None
+        if record[0] != "commit":
+            return record, count, "a %s inside the interrupt handler" % record[0]
+        count += 1
+        after_mret = record[2] == MRET
+    return None, count, None
+
+
 def main():
     name, core_file, spike_file = sys.argv[1:4]
     spike_records = records(spike_file)
+    core_records = records(core_file)
     values = [0, OpenValues()]
     before = deque(maxlen=SHOW)
-    done = traps = 0
+    done = traps = interrupts = 0
     end = ""
-    for core in records(core_file):
-        spike = next(spike_records, None)
-        problem = difference(core, spike, values)
-        if problem in (SPLIT, ABSENT, SC_FAILED):
+    spike = next(spike_records, None)
+    for core in core_records:
+        problem = None
+        while core is not None and core[0] == "interrupt" and not problem:
+            if spike is not None and spike[1] != core[1] and values[1].path:
+                problem = SPLIT
+                break
+            if spike is None or spike[1] != core[1]:
+                problem = "interrupt taken at %08x, but Spike goes on at %s" % (
+                    core[1], "%08x" % spike[1] if spike else "nothing")
+                break
+            epc, cause = core[1], core[2]
+            core, skipped, problem = skip_handler(core_records, epc)
+            before.append("interrupt %s at %08x: its handler of %d instructions skipped" % (cause, epc, skipped))
+            values[1].offset += skipped
+            values[1].csrs |= AFTER_INTERRUPT
+            values[1].lost = values[1].lost or values[1].reservation is not None
+            values[1].reservation = None
+            interrupts += 1
+        if core is None:
+            break
+        problem = problem or difference(core, spike, values)
+        if problem in (SPLIT, ABSENT, SC_FAILED, SC_INTERRUPTED):
             end = "; stopped at " + problem
             break
         if problem:
@@ -222,10 +293,12 @@ def main():
         before.append(show(core) + "    " + spike[-1])
         done += 1
         traps += core[0] == "trap"
+        spike = next(spike_records, None)
     if done == 0:
         print("TRACE   : %s: the core's trace is empty" % name)
         return 1
-    note = ", %d open values not compared" % values[0] if values[0] else ""
+    note = ", %d interrupts (handlers skipped)" % interrupts if interrupts else ""
+    note += ", %d open values not compared" % values[0] if values[0] else ""
     print("TRACE   : %s: same as Spike (%d instructions, %d traps%s%s)" % (name, done, traps, note, end))
     return 0
 

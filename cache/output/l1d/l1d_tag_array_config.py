@@ -1,4 +1,4 @@
-word_size = 10
+word_size = 18
 num_words = 32
 num_rw_ports = 0
 num_r_ports = 1

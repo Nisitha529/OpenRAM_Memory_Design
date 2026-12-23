@@ -1,6 +1,9 @@
 // Helpers shared by the test programs.
 // gp (x3) holds the number of the check being run, t6 the expected value.
 
+// RAM starts here (link.ld); the addresses the programs use are offsets from it
+#define RAM_BASE 0x80000000
+
 // Compare a register with a constant; jump to fail with gp = test number
 .macro CHECK reg, val, num
   li   gp, \num

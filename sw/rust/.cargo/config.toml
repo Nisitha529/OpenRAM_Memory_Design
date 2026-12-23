@@ -1,0 +1,4 @@
+# The core is RV32IMA without compressed instructions; Rust's prebuilt riscv32im target fits
+# (the program uses no atomic instructions).
+[build]
+target = "riscv32im-unknown-none-elf"

@@ -5,6 +5,9 @@
 //   +define+GL    : the core is the synthesized gate-level netlist (flattened,
 //                   so the register file can't be dumped)
 //   +define+CLK_HALF=<ns> : half clock period (default 5 ns)
+//   +define+MEM_BITS=<n>  : RAM the testbench models: 2^n bytes from 0x8000_0000 (default
+//                   18, 256 KB, which the test programs use; 26 models all 64 MB). The SoC
+//                   always decodes 64 MB; beyond the model the addresses wrap around
 //
 // Plusargs:
 //   +prog=<file.hex>   program image, one 32-bit word per line (from sw/)
@@ -15,11 +18,17 @@
 //
 //   +trace=<file>      write every finished or trapping instruction, in the format of Spike's
 //                      logs (needs EN_TRACE=1; sim/run.sh spike compares it with Spike)
+//   +uart_rx=<file>    type the bytes of this file into the UART, one after the other, as soon
+//                      as the program enables the UART's receive interrupt (IER bit 0)
 //
-// Parameters HART_ID, RESET_PC, MTVEC_RESET, EN_M, EN_A and EN_TRACE go to the core (riscv_module.v);
+// The UART's output is printed line by line ("UART    : ..."); the bits on its tx pin are
+// not decoded, the testbench takes each character as it starts (tb_uart.v tests the pins).
+// Characters sent in loopback mode never reach the pin and are not printed.
+//
+// Parameters HART_ID, RESET_PC, MTVEC_RESET, EN_M, EN_A, EN_U and EN_TRACE go to the core (riscv_module.v);
 // sim/run.sh sets them with PARAMS="NAME=value ...".
 //
-// Programs may store up to 8 performance counters at 0x3ff10.. (printed as Perf[n]).
+// Programs may store up to 8 performance counters at 0x8003_ff10.. (printed as Perf[n]).
 //
 // The program stores its result to "tohost" (1 = pass). In cached mode the
 // testbench then flushes L1D and L2 and checks that DRAM holds exactly what
@@ -27,16 +36,22 @@
 `timescale 1ns/1ps
 module tb_soc #(
   parameter [31:0] HART_ID     = 32'd0,
-  parameter [31:0] RESET_PC    = 32'd0,
-  parameter [31:0] MTVEC_RESET = 32'd0,
+  parameter [31:0] RESET_PC    = 32'h8000_0000,
+  parameter [31:0] MTVEC_RESET = 32'h8000_0000,
   parameter EN_M = 1,
   parameter EN_A = 1,
+  parameter EN_U = 1,
   parameter EN_TRACE = 0
 );
 
-  localparam MEM_WORDS = 1 << 16;          // 256 KB
-  localparam TOHOST    = 32'h0003ff00;
-  localparam PERF      = 32'h0003ff10;       // programs may store counters here
+`ifndef MEM_BITS
+  `define MEM_BITS 18
+`endif
+  localparam MEM_BITS  = `MEM_BITS;        // RAM modelled here: 2^MEM_BITS bytes
+  localparam MEM_WORDS = 1 << (MEM_BITS - 2);
+  localparam RAM_BASE  = 32'h8000_0000;
+  localparam TOHOST    = 32'h8003_ff00;
+  localparam PERF      = 32'h8003_ff10;       // programs may store counters here
   localparam LINE_WORDS = 8;               // 256-bit DRAM line
 
 `ifndef CLK_HALF
@@ -55,9 +70,15 @@ module tb_soc #(
   wire        memwritem, memreadm, freeze;
   wire [31:0] aluresultm, writedatam;
   wire [3:0]  wmaskm;                      // store byte mask (sb / sh / sw)
+  wire        uart_tx;
+  reg         uart_rx = 1'b1;
+  // what the address map says about the memory-stage address
+  wire        m_ram, m_rom, m_clint, m_plic, m_uart, m_accel, m_sys, m_dev;
+  addr_map u_mmap (.addr(aluresultm), .ram(m_ram), .rom(m_rom), .clint(m_clint), .plic(m_plic), .uart(m_uart),
+                   .accel(m_accel), .sysctl(m_sys), .dev(m_dev));
 
   // Trace port of the core (rtl/core/trace.v)
-  wire        trace_valid, trace_trap, trace_load, trace_store;
+  wire        trace_valid, trace_trap, trace_interrupt, trace_load, trace_store;
   wire [31:0] trace_pc, trace_insn, trace_tval, trace_rd_data, trace_addr, trace_store_data;
   wire [4:0]  trace_rd;
   wire [3:0]  trace_cause, trace_mask;
@@ -93,7 +114,7 @@ module tb_soc #(
 
   riscv_module
 `ifndef GL                                 // a gate-level netlist has no parameters
-  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_TRACE(EN_TRACE))
+  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_U(EN_U), .EN_TRACE(EN_TRACE))
 `endif
   core (
     .clk(clk), .reset(rst),
@@ -101,9 +122,11 @@ module tb_soc #(
     .memwritem(memwritem), .aluresultm(aluresultm),
     .writedatam(writedatam), .wmaskm(wmaskm), .readdatam(readdatam),
     .freeze(freeze), .imem_addr(), .memreadm(memreadm),
-    .dreq_we(), .dreq_re(), .dreq_addr(), .dreq_wdata(), .dreq_wmask()
+    .dreq_we(dreq_we), .dreq_re(dreq_re), .dreq_addr(dreq_addr), .dreq_wdata(dreq_wdata), .dreq_wmask()
 `ifndef GL
-    , .fencei()
+    , .fencei(), .irq_software(clint_msip), .irq_timer(clint_mtip), .irq_external(plic_meip)
+    , .ifault(~f_ram & ~f_rom), .daddr_mem(d_ram), .daddr_io(d_dev)
+    , .trace_interrupt(trace_interrupt)
 `endif
 `ifndef GL
     , .trace_valid(trace_valid), .trace_pc(trace_pc), .trace_insn(trace_insn), .trace_trap(trace_trap), .trace_cause(trace_cause),
@@ -111,29 +134,57 @@ module tb_soc #(
     .trace_store(trace_store), .trace_addr(trace_addr), .trace_mask(trace_mask), .trace_store_data(trace_store_data)
 `endif
   );
-  assign instrf    = dmem[pcf[17:2]];
-  assign readdatam = dmem[aluresultm[17:2]];
-  always @(posedge clk) if (memwritem)
-    dmem[aluresultm[17:2]] <= merge(dmem[aluresultm[17:2]], writedatam, wmaskm);
+  // The SoC's address map and its CLINT, PLIC and UART (devices.v), used as in the SoC:
+  // an access reaches a device when it enters the memory stage, so exactly once. The
+  // accelerator and SYSCTRL need the caches; here they read as 0.
+  wire        dreq_we, dreq_re;
+  wire [31:0] dreq_addr, dreq_wdata;
+  wire        f_ram, f_rom, d_ram, d_dev, d_accel, d_sys, d_rom;
+  wire [5:0]  f_other;
+  wire [2:0]  d_other;
+  addr_map u_fmap (.addr(pcf), .ram(f_ram), .rom(f_rom), .clint(f_other[0]), .plic(f_other[1]), .uart(f_other[2]),
+                   .accel(f_other[3]), .sysctl(f_other[4]), .dev(f_other[5]));
+  addr_map u_dmap (.addr(dreq_addr), .ram(d_ram), .rom(d_rom), .clint(d_other[0]), .plic(d_other[1]), .uart(d_other[2]),
+                   .accel(d_accel), .sysctl(d_sys), .dev(d_dev));
+  // the boot ROM: read at once here, like the memory (fetch and load)
+  wire [31:0] rom_f, rom_d;
+  bootrom u_rom_f (.clk(clk), .faddr(10'd0), .fdata(), .daddr(pcf[11:2]), .ddata(rom_f));
+  bootrom u_rom_d (.clk(clk), .faddr(10'd0), .fdata(), .daddr(aluresultm[11:2]), .ddata(rom_d));
+  wire        clint_msip, clint_mtip, plic_meip, plic_seip;
+  wire [31:0] dev_rdata;
+  reg         rd_dev = 1'b0;                 // the last device read went to devices.v
+  devices u_dev (
+    .clk(clk), .reset(rst), .req((dreq_we | dreq_re) & d_dev & ~d_accel & ~d_sys & ~d_rom & ~freeze),
+    .we(dreq_we), .addr(dreq_addr), .wdata(dreq_wdata), .rdata(dev_rdata), .accel_irq(1'b0),
+    .msip(clint_msip), .mtip(clint_mtip), .meip(plic_meip), .seip(plic_seip),
+    .uart_tx(uart_tx), .uart_rx(uart_rx)
+  );
+  always @(posedge clk) if ((dreq_we | dreq_re) && d_dev && !dreq_we && !freeze) rd_dev <= ~d_accel & ~d_sys & ~d_rom;
+  assign instrf    = f_rom ? rom_f : dmem[pcf[MEM_BITS-1:2]];
+  assign readdatam = m_ram ? dmem[aluresultm[MEM_BITS-1:2]] : m_rom ? rom_d : (rd_dev ? dev_rdata : 32'd0);
+  always @(posedge clk) if (memwritem && m_ram)
+    dmem[aluresultm[MEM_BITS-1:2]] <= merge(dmem[aluresultm[MEM_BITS-1:2]], writedatam, wmaskm);
   `define CORE core
+  `define UART u_dev.u_uart
 `else
   // ---------------- cache hierarchy + DRAM ----------------
   reg          l1d_flush = 0, l2_flush = 0;
   wire         l1d_busy, l2_busy;
   wire         mem_csb, mem_web, mem_stall;
-  wire [12:0]  mem_addr;
+  wire [20:0]  mem_addr;
   wire [255:0] mem_din, mem_dout;
 
-  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_TRACE(EN_TRACE)) soc (
+  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_U(EN_U), .EN_TRACE(EN_TRACE)) soc (
     .clk(clk), .rst(rst),
     .l1d_flush(l1d_flush), .l2_flush(l2_flush),
     .l1d_busy(l1d_busy), .l2_busy(l2_busy),
     .mem_csb(mem_csb), .mem_web(mem_web), .mem_addr(mem_addr),
-    .mem_din(mem_din), .mem_dout(mem_dout), .mem_stall(mem_stall)
+    .mem_din(mem_din), .mem_dout(mem_dout), .mem_stall(mem_stall),
+    .uart_tx(uart_tx), .uart_rx(uart_rx)
   );
 
-  dram #(.WORD_WIDTH(256), .ADDR_WIDTH(13)) mem (
-    .clk(clk), .rst(rst), .csb(mem_csb), .web(mem_web), .addr(mem_addr),
+  dram #(.WORD_WIDTH(256), .ADDR_WIDTH(MEM_BITS - 5)) mem (
+    .clk(clk), .rst(rst), .csb(mem_csb), .web(mem_web), .addr(mem_addr[MEM_BITS-6:0]),
     .din(mem_din), .dout(mem_dout), .stall(mem_stall)
   );
 
@@ -147,6 +198,7 @@ module tb_soc #(
   assign trace_pc         = soc.trace_pc;
   assign trace_insn       = soc.trace_insn;
   assign trace_trap       = soc.trace_trap;
+  assign trace_interrupt  = soc.trace_interrupt;
   assign trace_cause      = soc.trace_cause;
   assign trace_tval       = soc.trace_tval;
   assign trace_rd         = soc.trace_rd;
@@ -157,9 +209,19 @@ module tb_soc #(
   assign trace_mask       = soc.trace_mask;
   assign trace_store_data = soc.trace_store_data;
   `define CORE soc.core
+  `define UART soc.u_dev.u_uart
 
   // ---- statistics: every request an L1 sends to L2 is an L1 miss, etc. ----
   integer l1i_miss = 0, l1d_miss = 0, l1d_wb = 0, l2_miss = 0, l2_wb = 0, dma_rd = 0, dma_wr = 0;
+  // The L1D is write-through: until the program ends, every store it takes reaches the L2
+  // exactly once, so writes to the L2 must equal stores committed to memory. A store
+  // request that escaped from a trapping or interrupted instruction would break this.
+  integer l2_writes = 0, mem_stores = 0;
+  always @(posedge clk) if (!rst && !done) begin
+    if (soc.u_arb.d_go && !soc.u_arb.d_web) l2_writes <= l2_writes + 1;
+    if (memwritem && !freeze && m_ram)
+      mem_stores <= mem_stores + 1;
+  end
   always @(posedge clk) if (!rst) begin
     if (soc.u_arb.i_go)             l1i_miss <= l1i_miss + 1;
     if (soc.u_arb.x_go &&  soc.u_arb.x_web) dma_rd <= dma_rd + 1;
@@ -174,7 +236,7 @@ module tb_soc #(
   integer dw;
   always @(posedge clk) if (!rst && soc.u_arb.x_go && !soc.u_arb.x_web)
     for (dw = 0; dw < 4; dw = dw + 1)
-      shadow[{soc.u_arb.x_addr, dw[1:0]}] <= soc.u_arb.x_din[dw*32 +: 32];
+      shadow[{soc.u_arb.x_addr[MEM_BITS-5:0], dw[1:0]}] <= soc.u_arb.x_din[dw*32 +: 32];
 `endif
 
   // ---- trace file ----
@@ -195,7 +257,16 @@ module tb_soc #(
   end
 
   always @(posedge clk) if (!rst && trace_fd != 0 && trace_valid && !trace_end) begin
-    if (trace_trap) begin
+    if (trace_trap && trace_interrupt) begin
+      $fwrite(trace_fd, "core   0: interrupt ");
+      case (trace_cause)
+        4'd3:    $fwrite(trace_fd, "machine_software");
+        4'd7:    $fwrite(trace_fd, "machine_timer");
+        4'd11:   $fwrite(trace_fd, "machine_external");
+        default: $fwrite(trace_fd, "cause_%0d", trace_cause);
+      endcase
+      $fdisplay(trace_fd, ", epc 0x%08h", trace_pc);
+    end else if (trace_trap) begin
       $fwrite(trace_fd, "core   0: exception trap_");
       case (trace_cause)
         4'd0:  $fwrite(trace_fd, "instruction_address_misaligned");
@@ -234,16 +305,83 @@ module tb_soc #(
     end
   end
 
+  // ---- UART console: print what the program sends, type what +uart_rx holds ----
+  integer   uart_sent = 0, uart_typed = 0, ulen = 0, uk;
+  reg [7:0] uline [0:255];
+  reg       uart_closed = 1'b0;            // the result is reported: ignore what comes later
+  task uart_flush;
+    begin
+      $write("UART    : ");
+      for (uk = 0; uk < ulen; uk = uk + 1) $write("%c", uline[uk]);
+      $write("\n");
+      ulen = 0;
+    end
+  endtask
+  always @(posedge clk) if (!rst && `UART.tx_pop_ok && !`UART.loop && !uart_closed) begin   // loopback stays inside
+    uart_sent = uart_sent + 1;
+    if (`UART.tx_pop_data == 8'h0a) uart_flush;
+    else if (`UART.tx_pop_data != 8'h0d && ulen < 256) begin
+      uline[ulen] = `UART.tx_pop_data;
+      ulen = ulen + 1;
+    end
+  end
+
+  // 8 data bits, no parity, one stop bit, at the rate the program set (16 x divisor cycles
+  // per bit), with one bit of rest between characters
+  task uart_type(input [7:0] c);
+    integer b, bit_cycles;
+    begin
+      bit_cycles = 16 * {`UART.dlm, `UART.dll};
+      uart_rx = 1'b0;
+      repeat (bit_cycles) @(posedge clk);
+      for (b = 0; b < 8; b = b + 1) begin
+        uart_rx = c[b];
+        repeat (bit_cycles) @(posedge clk);
+      end
+      uart_rx = 1'b1;
+      repeat (2 * bit_cycles) @(posedge clk);
+      uart_typed = uart_typed + 1;
+    end
+  endtask
+  reg [1023:0] uart_rx_file;
+  integer      urx_fd = 0, urx_c;
+  initial if ($value$plusargs("uart_rx=%s", uart_rx_file)) begin
+    urx_fd = $fopen(uart_rx_file, "r");
+    if (urx_fd == 0) begin
+      $display("cannot open +uart_rx=%0s", uart_rx_file);
+      $finish;
+    end
+    wait (!rst && `UART.ier[0]);                // the program listens
+    urx_c = $fgetc(urx_fd);
+    while (urx_c >= 0) begin
+      uart_type(urx_c[7:0]);
+      urx_c = $fgetc(urx_fd);
+    end
+    $fclose(urx_fd);
+  end
+
   // ---- statistics common to both modes ----
   // Counted until the program stores its result. All counters use non-blocking
   // assignments and are read between clock edges, so every simulator prints the
   // same numbers.
   reg        done = 0;                       // the result has been stored ...
   reg [31:0] result;                         // ... and this is its value
-  integer loads = 0, stores = 0, frozen = 0;
+  integer loads = 0, stores = 0, frozen = 0, interrupts = 0;
+  // How long an enabled interrupt waits before it is taken, in cycles when no cache has
+  // frozen the pipeline: rule 4 takes it on the next instruction, and rule 6 cancels a
+  // divide in the way, so this stays short.
+  integer irq_wait = 0, irq_wait_max = 0;
   always @(posedge clk) if (!rst && !done) begin
     cycles <= cycles + 1;
     if (freeze) frozen <= frozen + 1;
+`ifndef GL
+    if (`CORE.datapath_01.u_csr.trap && `CORE.datapath_01.u_csr.intr) interrupts <= interrupts + 1;
+    if (!`CORE.datapath_01.u_csr.irq_valid || (`CORE.datapath_01.u_csr.trap && `CORE.datapath_01.u_csr.intr))
+      irq_wait <= 0;
+    else if (!freeze)
+      irq_wait <= irq_wait + 1;
+    if (irq_wait > irq_wait_max) irq_wait_max <= irq_wait;
+`endif
     else begin
       if (memreadm)  loads  <= loads + 1;
       if (memwritem) stores <= stores + 1;
@@ -252,8 +390,8 @@ module tb_soc #(
 
   // ---- watch committed stores: keep the shadow memory, catch tohost ----
   always @(posedge clk) if (!rst && memwritem && !freeze && !done) begin
-    if (aluresultm[31:28] != 4'h4)          // not a memory-mapped device
-      shadow[aluresultm[17:2]] <= merge(shadow[aluresultm[17:2]], writedatam, wmaskm);
+    if (m_ram)                                                        // not a device
+      shadow[aluresultm[MEM_BITS-1:2]] <= merge(shadow[aluresultm[MEM_BITS-1:2]], writedatam, wmaskm);
     if (aluresultm == TOHOST) begin
       done   <= 1;
       result <= writedatam;
@@ -309,13 +447,25 @@ module tb_soc #(
     end
     $display("Cycles  : %0d  (frozen: %0d)", cycles, frozen);
     for (i = 0; i < 8; i = i + 1)
-      if (shadow[PERF/4 + i] !== 32'd0)
-        $display("Perf[%0d] : %0d", i, shadow[PERF/4 + i]);
+      if (shadow[(PERF - RAM_BASE)/4 + i] !== 32'd0)
+        $display("Perf[%0d] : %0d", i, shadow[(PERF - RAM_BASE)/4 + i]);
     $display("Loads   : %0d   Stores: %0d", loads, stores);
+    if (ulen) uart_flush;
+    uart_closed = 1'b1;
+    if (uart_sent || uart_typed) $display("Console : %0d characters sent, %0d typed", uart_sent, uart_typed);
+    if (interrupts) $display("Interrupts: %0d (the longest wait: %0d cycles, cache stalls not counted)", interrupts, irq_wait_max);
+    if (irq_wait_max > 8) begin
+      $display("INTERRUPT: an enabled interrupt waited %0d cycles (more than 8)", irq_wait_max);
+      errors = errors + 1;
+    end
 
 `ifndef IDEAL
     $display("L1I misses: %0d | L1D misses: %0d, writes to L2: %0d | L2 misses: %0d, write-backs: %0d",
              l1i_miss, l1d_miss, l1d_wb, l2_miss, l2_wb);
+    if (l2_writes != mem_stores) begin
+      $display("STORES  : %0d stores committed, but %0d writes reached the L2", mem_stores, l2_writes);
+      errors = errors + 1;
+    end
     if (dma_rd || dma_wr)
       $display("DMA     : %0d line reads, %0d line writes", dma_rd, dma_wr);
 
@@ -333,8 +483,8 @@ module tb_soc #(
     for (i = 0; i < MEM_WORDS; i = i + 1)
       if (mem.memory[i / LINE_WORDS][(i % LINE_WORDS)*32 +: 32] !== shadow[i]) begin
         if (j < 5)
-          $display("DRAM MISMATCH at 0x%05h: expected %08h, DRAM has %08h",
-                   i*4, shadow[i], mem.memory[i / LINE_WORDS][(i % LINE_WORDS)*32 +: 32]);
+          $display("DRAM MISMATCH at 0x%08h: expected %08h, DRAM has %08h",
+                   RAM_BASE + i*4, shadow[i], mem.memory[i / LINE_WORDS][(i % LINE_WORDS)*32 +: 32]);
         j = j + 1;
       end
     if (j) begin

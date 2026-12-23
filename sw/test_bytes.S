@@ -14,10 +14,10 @@
 // The testbench also checks that DRAM matches every committed store.
 #include "common.h"
 
-#define BUF    0x20000        // scratch words for sections 2-3
-#define BYTES  0x21000        // section 5
+#define BUF    (RAM_BASE + 0x20000)        // scratch words for sections 2-3
+#define BYTES  (RAM_BASE + 0x21000)        // section 5
 #define NBYTES 3072
-#define HALVES 0x24000        // section 6
+#define HALVES (RAM_BASE + 0x24000)        // section 6
 #define NHALF  1536
 
   .section .text.init

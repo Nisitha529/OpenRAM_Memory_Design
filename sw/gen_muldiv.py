@@ -64,8 +64,8 @@ w("""// test_muldiv.S - M extension: mul mulh mulhsu mulhu div divu rem remu.
 //    to an 800-byte array (more than the 512-byte L1D), then summing it back.
 #include "common.h"
 
-#define BUF   0x20000         // scratch words (section 2)
-#define ARR   0x21000         // 200 words (section 3)
+#define BUF   (RAM_BASE + 0x20000)        // scratch words (section 2)
+#define ARR   (RAM_BASE + 0x21000)        // 200 words (section 3)
 
   .macro T op, a, b, exp, num
   li   s0, \\a
@@ -96,7 +96,7 @@ w(f"  li   s2, 0x{op('mul', a, b):08x}\n  li   gp, {n}\n  mul  a0, s0, s1\n  bne
 w(f"  mul  a0, s0, s1\n  sw   a0, 0(s3)           // product as store data\n  lw   a1, 0(s3)")
 check("a1", op("mul", a, b))
 # 2d mul -> load address at once
-w(f"  li   t0, 0x5a5a1234\n  sw   t0, 8(s3)\n  li   s0, 0x8000\n  li   s1, 4\n  mul  a0, s0, s1          // = BUF\n  lw   a1, 8(a0)           // product as the load address")
+w(f"  li   t0, 0x5a5a1234\n  sw   t0, 8(s3)\n  li   s0, 0x20008000\n  li   s1, 4\n  mul  a0, s0, s1          // = BUF\n  lw   a1, 8(a0)           // product as the load address")
 check("a1", 0x5a5a1234)
 # 2e mul chain
 a, b = 0x1234567, 0x89
@@ -115,7 +115,7 @@ n += 1
 w(f"  li   s2, 0x{q:08x}\n  li   gp, {n}\n  div  a0, s0, s1\n  bne  a0, s2, fail        // quotient into the branch comparator")
 w(f"  rem  a0, s0, s1\n  sw   a0, 4(s3)           // remainder as store data\n  lw   a1, 4(s3)")
 check("a1", op("rem", a, b))
-w(f"  li   s0, 0x40000\n  li   s1, 2\n  divu a0, s0, s1          // = BUF\n  lw   a1, 8(a0)           // quotient as the load address")
+w(f"  li   s0, 0x7ffe0000\n  li   s1, -1\n  div  a0, s0, s1          // = BUF (0x8002_0000)\n  lw   a1, 8(a0)           // quotient as the load address")
 check("a1", 0x5a5a1234)
 # 2h div chain
 a, b = 0x7ffffff0, 3
@@ -153,7 +153,7 @@ check("a6", 222)
 # 2p jal after div, jalr to a divide's result
 w(f"  li   s0, 1000\n  li   s1, 8\n  div  a0, s0, s1\n  jal  ra, 2f\n  j    fail\n2:")
 check("a0", 125)
-w(f"  la   t0, 3f\n  slli t0, t0, 1\n  li   s1, 2\n  divu t1, t0, s1\n  jalr x0, 0(t1)            // jump target straight from a divide\n  j    fail\n3:")
+w(f"  la   t0, 3f\n  sub  t0, x0, t0\n  li   s1, -1\n  div  t1, t0, s1            // the address again (RAM is above 2^31)\n  jalr x0, 0(t1)            // jump target straight from a divide\n  j    fail\n3:")
 # 2q interleaved independent divides and multiplies
 vals = (1000000007, 12345, u32(-77), 0xabcdef01)
 w(f"  li   s0, {vals[0]}\n  li   s1, {vals[1]}\n  li   s2, {s32(vals[2])}\n  li   s3, 0x{vals[3]:08x}\n"

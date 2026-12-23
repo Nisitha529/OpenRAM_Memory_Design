@@ -26,12 +26,16 @@ module datapath #(
   output            mdstall,      // divide busy: hold F/D/E, bubble into M
   // traps (see controller.v and csr.v)
   output            validd,       // decode holds a fetched instruction
+  output            ifaultd,      // ... fetched from an address with nothing behind it
   output            misal_e,      // execute: load / store address not aligned to its size
   output            tgtmis_e,     // execute: branch / jump target not 4-byte aligned
   output            csr_exists_e, // execute: the CSR exists
   output            csr_ro_e,     // execute: ... and is read-only
+  output            csr_ok_e,     // execute: ... and the current mode may use it
+  output            priv_u,       // the core runs in user mode
+  output            st_tw,        // mstatus.TW
   input             exc_e,        // execute: the instruction traps
-  input      [1:0]  tvalsel_e,    // ... and its mtval
+  input      [2:0]  tvalsel_e,    // ... and its mtval
   input             redirect,     // commit point: fetch from redirectpc, drop F/D/E
   input             trap_m,       // ... the instruction there traps
   input             mret_m,       // ... it is an mret
@@ -41,11 +45,19 @@ module datapath #(
   input             csr_we,
   input             trap_now,
   input             mret_now,
+  input             intm,         // the trap in the memory stage is an interrupt
+  input             irq_e,        // an interrupt is taken on the instruction in execute now
+  input             irq_software, // interrupt inputs (csr.v)
+  input             irq_timer,
+  input             irq_external,
+  output            irq_valid,    // an enabled interrupt is pending
+  output     [3:0]  irq_code,
   output            eqe,          // TIMING: rs1 == rs2 (forwarded operands)
   output            lte,          // TIMING: rs1 <  rs2, signed
   output            ltue,         // TIMING: rs1 <  rs2, unsigned
   output     [DATA_WIDTH-1:0] pcf,
   input      [31:0] instrf,
+  input             ifault,       // instrf comes from an address with nothing behind it
   output     [31:0] instrd,
   output     [DATA_WIDTH-1:0] aluresultm,
   output     [DATA_WIDTH-1:0] writedatam,   // store data in its byte lanes
@@ -77,6 +89,7 @@ module datapath #(
   output [DATA_WIDTH-1:0] trace_pc,
   output [31:0] trace_insn,
   output trace_trap,
+  output trace_interrupt,
   output [3:0] trace_cause,
   output [DATA_WIDTH-1:0] trace_tval,
   output [4:0] trace_rd,
@@ -161,7 +174,9 @@ module datapath #(
     .validd    (validd),
     .instrd    (instrd),
     .pcd       (pcd),
-    .pcplus4d  (pcplus4d)
+    .pcplus4d  (pcplus4d),
+    .faultf    (ifault),
+    .faultd    (ifaultd)
   );
 
   assign rs1d = instrd[19:15];
@@ -263,6 +278,15 @@ module datapath #(
     .epc      (pcplus4m - PC_STEP),
     .tval     (xdatam),
     .mret     (mret_now),
+    .intr     (intm),
+    .irq_software (irq_software),
+    .irq_timer    (irq_timer),
+    .irq_external (irq_external),
+    .irq_valid    (irq_valid),
+    .irq_code     (irq_code),
+    .priv_u       (priv_u),
+    .tw           (st_tw),
+    .allowed      (csr_ok_e),
     .mtvec    (mtvec),
     .mepc     (mepc)
   );
@@ -317,14 +341,15 @@ module datapath #(
   // Traps found in execute (controller.v combines them): a load or store address
   // that is not aligned to its size, and a taken branch or jump to an address that
   // is not 4-byte aligned. mtval: the instruction bits (illegal instruction), the
-  // address or the target; the controller selects.
+  // address, the target, or the PC (instruction access fault); the controller selects.
   assign misal_e  = (funct3e[1:0] == 2'b01 && aluresulte[0]) ||
                     (funct3e[1:0] == 2'b10 && aluresulte[1:0] != 2'b00) ||
                     (DATA_WIDTH == 64 && funct3e[1:0] == 2'b11 && aluresulte[2:0] != 3'b000);
   assign tgtmis_e = branjumptargete[1];
-  assign tvale    = (tvalsel_e == 2'b01) ? {{(DATA_WIDTH-32){1'b0}}, instre} :
-                    (tvalsel_e == 2'b10) ? aluresulte :
-                    (tvalsel_e == 2'b11) ? branjumptargete : {DATA_WIDTH{1'b0}};
+  assign tvale    = (tvalsel_e == 3'b001) ? {{(DATA_WIDTH-32){1'b0}}, instre} :
+                    (tvalsel_e == 3'b010) ? aluresulte :
+                    (tvalsel_e == 3'b011) ? branjumptargete :
+                    (tvalsel_e == 3'b100) ? pce : {DATA_WIDTH{1'b0}};
   // One register carries mtval for a trapping instruction, or else the CSR value
   assign xdatae   = exc_e ? tvale : csrwdatae;
 
@@ -338,7 +363,7 @@ module datapath #(
       .freeze      (freeze),
       .mule        (mule),
       .dive        (dive),
-      .cancel      (redirect),    // a trap, mret or CSR write drops execute (rule 6)
+      .cancel      (redirect | irq_e),   // a trap, mret, CSR write or interrupt drops execute (rule 6)
       .funct3e     (funct3e),
       .srcae       (srcaefor),
       .srcbe       (writedatae),
@@ -426,6 +451,7 @@ module datapath #(
       .instre      (instre),
       .commit_m    (commit_m),
       .trap_m      (trap_m),
+      .intm        (intm),
       .causem      (causem),
       .tvalm       (xdatam),
       .memreadm    (memreadm),
@@ -441,6 +467,7 @@ module datapath #(
       .pc          (trace_pc),
       .insn        (trace_insn),
       .trap        (trace_trap),
+      .interrupt   (trace_interrupt),
       .cause       (trace_cause),
       .tval        (trace_tval),
       .rd          (trace_rd),
@@ -457,6 +484,7 @@ module datapath #(
     assign trace_pc         = {DATA_WIDTH{1'b0}};
     assign trace_insn       = 32'd0;
     assign trace_trap       = 1'b0;
+    assign trace_interrupt  = 1'b0;
     assign trace_cause      = 4'd0;
     assign trace_tval       = {DATA_WIDTH{1'b0}};
     assign trace_rd         = 5'd0;

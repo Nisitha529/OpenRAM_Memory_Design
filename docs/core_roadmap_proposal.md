@@ -1,6 +1,6 @@
 # RISC-V Core Roadmap
 
-**Updated:** 2026-12-22
+**Updated:** 2026-12-23
 **Part of:** [ROADMAP.md](ROADMAP.md), which shows how the core fits with the other domains
 **Requirement IDs** (such as TRAP-1) come from `riscv_core_requirements.md`, kept in `MOODLE/Linux_kernel_development/`
 
@@ -23,11 +23,11 @@ The core used to have one job: start the matmul accelerator and wait. Now it has
 |---|---|---|
 | Instructions | RV32IMA and `fence.i`, with byte and half-word accesses | The supervisor-mode instructions |
 | Control registers | The machine-mode set, the counters and the core ID | The supervisor and user sets as well |
-| Traps | Precise, in machine mode | Delegation to supervisor mode |
-| Interrupts | None | Timer, software and external |
-| Privilege | One mode | Machine, supervisor and user |
+| Traps | Precise, in machine mode, with access faults for empty addresses | Delegation to supervisor mode |
+| Interrupts | Timer, software and external, in machine mode | Delegation to supervisor mode |
+| Privilege | Machine and user | Machine, supervisor and user |
 | Virtual memory | None | Sv32 |
-| Official tests, real caches | 42 of 43 `rv32ui`, 8 of 8 `rv32um`, 10 of 10 `rv32ua`, 14 of 16 `rv32mi` | All except `ma_data`, `breakpoint` and `pmpaddr`, plus `rv32si` |
+| Official tests, real caches | 42 of 43 `rv32ui`, 8 of 8 `rv32um`, 10 of 10 `rv32ua`, 14 of 16 `rv32mi`; the first three also while a timer interrupts | All except `ma_data`, `breakpoint` and `pmpaddr`, plus `rv32si` |
 
 ---
 
@@ -83,7 +83,7 @@ the two failures are `breakpoint` and `pmpaddr`, as planned.
 
 This completes milestone 1.
 
-### Step 3: atomics, interrupts and `fence.i` (milestone 2)
+### Step 3: atomics, interrupts and `fence.i` (milestone 2): done
 
 - **Atomics: done (2026-12-21).** `lr.w` remembers an address, and `sc.w` stores only if nothing has disturbed it. The
   nine `amo` instructions read, change and write a word in one step, holding the memory stage for two extra cycles.
@@ -93,7 +93,29 @@ This completes milestone 1.
     never uses a reservation from before a task switch. Spike makes the same choices.
   - A core with `EN_A = 0` is proven identical to the one before atomics.
   - Open for milestone 9: the accelerator's DMA is not locked out during an atomic.
-- **Interrupts:** three inputs (timer, software, external), taken between two instructions.
+- **Interrupts: done (2026-12-23).** Three inputs (software, timer, external), taken between two instructions. A new
+  timer compatible with SiFive's CLINT, at `0x0200_0000`, drives the first two (SOC-1); the external input waits for
+  the interrupt controller of milestone 3.
+  - Rule 4 is built as written: the interrupt is attached to the instruction in execute. That instruction traps in the
+    memory stage like one with a fault, so its memory request never leaves, and it runs after `mret`.
+  - `sw/test_irq.S` checks the CLINT, `mip`, the trap registers, masking, priority, and code interrupted about 100
+    times: a loop, divides and atomics, every result exact. `rv32ui`, `rv32um` and `rv32ua` pass with a timer
+    interrupt every 150 to 405 cycles, with random stalls and on the real caches, and match Spike, which skips the
+    core's handlers. 1,500 random programs with interrupts (17.7 million instructions, 39,612 interrupts) match Spike
+    as well.
+  - An interrupt is taken at most 3 cycles after it becomes pending, not counting cache stalls. Programs that do not
+    use interrupts run in exactly as many cycles as before.
+  - With the interrupt inputs tied to 0, the core is proven identical to the one before this step.
+  - Planted bugs: 15 deliberate mistakes, 11 caught. Two needed new checks: an interrupt that waited for a divide
+    instead of cancelling it (the testbench now limits the wait to 8 cycles), and a wrong `mtval` (now checked by
+    `test_irq` and by the random programs' handler). The 4 missed ones change nothing software can see: two remove
+    guards that this pipeline never needs (no interrupt on a bubble, none during a refetch), one lets a frozen store
+    write the CLINT again with the same value, and one delays the timer interrupt by a cycle.
+  - Choices: the decision to interrupt is a register, one cycle late, which rule 5 makes safe (every CSR write
+    refetches); priority external, then software, then timer, as the specification says; `wfi` stays a no-op, which
+    the specification allows; `mtime` counts clock cycles, so the device tree will give the clock frequency as
+    `timebase-frequency`; `mtimecmp` starts at its largest value, so nothing interrupts before software asks.
+  - Still missing: the `time` register (a CSR copy of `mtime`), in step 6.
 - **`fence.i`: done (2026-12-22).** It commits like a CSR write, so everything behind it is fetched again, and the SoC
   empties the L1I. With the write-through L1D (also done), nothing else needs flushing. `fence_i` passes on the real
   caches, and random programs that write and run their own code match Spike.
@@ -102,10 +124,41 @@ This completes milestone 1.
 **Done when:** `rv32ua` and `fence_i` pass through the real caches, and all earlier suites still pass while a timer
 interrupt fires every few hundred cycles.
 
+**Result (2026-12-23):** done. This completes milestone 2.
+
 ### Step 4: access faults and user mode (milestones 3 and 4)
 
-- An access to an address with nothing behind it raises a fault, where today it wraps around inside 256 KB (TRAP-7).
+- An access to an address with nothing behind it raises a fault, where it used to wrap around inside 256 KB (TRAP-7).
 - User mode cannot touch machine-mode registers (PRIV-1).
+
+**Access faults: done (2026-12-23, milestone 3).**
+- The core does not know the address map: the SoC tells it, from `rtl/soc/addr_map.v`, whether memory, a device or
+  nothing is at the data address in execute, and whether an instruction came from an empty address.
+- A load or `lr.w` there gives cause 5, a store, `sc.w` or `amo*.w` cause 7, with the address in `mtval`; atomics on a
+  device fault too. An instruction from an empty address (only RAM holds code) gives cause 1 with its PC in `mtval`,
+  before anything its bits might say. A misaligned access reports the misalignment instead, as Spike does.
+- The checks sit next to the misalignment check, so rule 3 covers them: the request of a faulting access never leaves.
+- `sw/test_fault.S` checks every kind, in every corner of the map, and matches Spike instruction by instruction (an
+  `sc.w` to an empty address faults on Spike even without a reservation; the core does the same). The random programs
+  now include accesses to empty addresses, and 300 of them match Spike.
+- With the new inputs saying "everything is memory", the core is proven identical to the one before this step. The
+  fault bit travels as its own flip-flop to execute, so that the proof can show it stays 0.
+- Planted bugs: 14 deliberate mistakes in the faults and the new devices; all 14 caught (one only after a check was
+  made stronger).
+
+**User mode: done (2026-12-23, milestone 4).**
+- `mret` with `mstatus.MPP = 00` enters user mode; every trap returns to machine mode with the old mode in MPP. `mret`
+  sets MPP to user afterwards and clears MPRV when it goes to user mode. MPP keeps only 11 or 00 (01 and 10 give 00,
+  as on Spike); MPRV and TW are stored but have no effect yet.
+- In user mode the machine CSRs, `mret`, and `wfi` with TW = 1 are illegal; `cycle` and `instret` need their bit in
+  the new `mcounteren`; `ecall` has cause 8; machine interrupts are always taken.
+- `sw/test_user.S` matches Spike with `--priv=mu`; `tb_params` checks the CSR file in user mode; `test_irq` checks
+  that a machine interrupt is taken in user mode although MIE = 0. The official suites still pass. `EN_U` is now 1 by
+  default.
+- Planted bugs: 14 in user mode and the boot ROM, 13 caught (one only after `test_irq` got its user-mode section). The
+  one missed makes the L1I fetch the RAM word behind a boot-ROM address as well; the ROM's word is still the one used.
+- `test_trap` runs an `mret` of its own and now sets MPP to machine first, as machine-mode software must once user
+  mode exists; `test_trap` and `test_irq` expect MPP = 00 when they read `mstatus` after an `mret`.
 
 **Done when:** Linux without virtual memory reaches a shell.
 

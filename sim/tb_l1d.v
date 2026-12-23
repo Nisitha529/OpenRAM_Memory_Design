@@ -8,14 +8,22 @@
 //   4. At the end DRAM holds every written byte, without any flush.
 // Writes use random byte masks (wmask), plus some full-word writes.
 // Also reports hit/miss counts (a request with no stall cycles is a hit).
+//
+// The cache addresses 64 MB (24-bit word addresses, 17-bit tags). The traffic uses four tags
+// spread over all tag bits (0, 1, 0x10000, 0x1ffff) and 8 of the 32 sets, so lines keep
+// colliding in the direct-mapped cache. The golden memory and the DRAM model hold only
+// those lines: a line address is mapped to {which of the four tags, set}.
 `timescale 1ns/1ps
 module tb_l1d;
 
-  localparam TAG_W = 9, SET_W = 5, OFF_W = 2;
-  localparam ADDR_W = TAG_W + SET_W + OFF_W;   // 16-bit word address
+  localparam TAG_W = 17, SET_W = 5, OFF_W = 2;
+  localparam ADDR_W = TAG_W + SET_W + OFF_W;   // 24-bit word address
   localparam WORD_W = 32, WORDS = 4;
   localparam LINE_W = WORD_W * WORDS;          // 128-bit line
-  localparam LADDR_W = ADDR_W - OFF_W;         // 14-bit line address
+  localparam LADDR_W = ADDR_W - OFF_W;         // 22-bit line address
+  localparam CLINE_W = 2 + SET_W;              // lines the testbench keeps: {tag number, set}
+  localparam CWORD_W = CLINE_W + OFF_W;
+  localparam [TAG_W-1:0] TAG0 = 17'h00000, TAG1 = 17'h00001, TAG2 = 17'h10000, TAG3 = 17'h1ffff;
   localparam NUM_OPS = 2000;
   localparam CLK_HALF = 5;
 
@@ -34,6 +42,24 @@ module tb_l1d;
 
   always #(CLK_HALF) clk = ~clk;
 
+  function [TAG_W-1:0] tag_of(input [1:0] n);
+    tag_of = (n == 2'd0) ? TAG0 : (n == 2'd1) ? TAG1 : (n == 2'd2) ? TAG2 : TAG3;
+  endfunction
+  // the testbench's line number for a line address of the cache
+  reg bad_line = 1'b0;
+  function [CLINE_W-1:0] cline(input [LADDR_W-1:0] la);
+    reg [1:0] n;
+    begin
+      n = (la[LADDR_W-1:SET_W] == TAG1) ? 2'd1 : (la[LADDR_W-1:SET_W] == TAG2) ? 2'd2 :
+          (la[LADDR_W-1:SET_W] == TAG3) ? 2'd3 : 2'd0;
+      cline = {n, la[SET_W-1:0]};
+    end
+  endfunction
+  always @(posedge clk)
+    if (!dram_csb && dram_addr[LADDR_W-1:SET_W] != TAG0 && dram_addr[LADDR_W-1:SET_W] != TAG1 &&
+        dram_addr[LADDR_W-1:SET_W] != TAG2 && dram_addr[LADDR_W-1:SET_W] != TAG3)
+      bad_line = 1'b1;                       // the cache asked for a line it was never given
+
   l1d dut (
     .clk(clk), .rst(rst),
     .csb(cache_csb), .web(cache_web), .addr(cache_addr),
@@ -42,30 +68,34 @@ module tb_l1d;
     .main_din(dram_din), .main_dout(dram_dout), .main_stall(dram_stall)
   );
 
-  dram #(.WORD_WIDTH(LINE_W), .ADDR_WIDTH(LADDR_W)) mem (
+  dram #(.WORD_WIDTH(LINE_W), .ADDR_WIDTH(CLINE_W)) mem (
     .clk(clk), .rst(rst), .csb(dram_csb), .web(dram_web),
-    .addr(dram_addr), .din(dram_din), .dout(dram_dout), .stall(dram_stall)
+    .addr(cline(dram_addr)), .din(dram_din), .dout(dram_dout), .stall(dram_stall)
   );
 
   // Golden reference: what memory *should* contain, word by word
-  reg [WORD_W-1:0] golden [0:(1<<ADDR_W)-1];
+  reg [WORD_W-1:0] golden [0:(1<<CWORD_W)-1];
 
   integer i, n, stalls, errors = 0, hits = 0, misses = 0, reads = 0, writes = 0, resets = 0;
-  reg [ADDR_W-1:0] a;
-  reg [TAG_W-1:0]  t;
+  reg [CWORD_W-1:0] c;                       // the testbench's word number: {tag number, set, offset}
+  reg [1:0]        t;
   reg [SET_W-1:0]  s;
   reg [OFF_W-1:0]  o;
   reg [WORD_W-1:0] d;
   reg [3:0]        m;
   reg is_write;
 
+  function [ADDR_W-1:0] addr_of(input [CWORD_W-1:0] w);
+    addr_of = {tag_of(w[CWORD_W-1:CWORD_W-2]), w[SET_W+OFF_W-1:0]};
+  endfunction
+
   // DRAM must hold the word the golden model has
-  task check_dram(input [ADDR_W-1:0] addr, input [8*12-1:0] when);
+  task check_dram(input [CWORD_W-1:0] w, input [8*12-1:0] when);
     begin
-      if (mem.memory[addr[ADDR_W-1:OFF_W]][addr[OFF_W-1:0]*WORD_W +: WORD_W] !== golden[addr]) begin
+      if (mem.memory[w[CWORD_W-1:OFF_W]][w[OFF_W-1:0]*WORD_W +: WORD_W] !== golden[w]) begin
         if (errors < 10)
-          $display("DRAM MISMATCH %0s: addr=%h expected=%h DRAM=%h", when, addr, golden[addr],
-                   mem.memory[addr[ADDR_W-1:OFF_W]][addr[OFF_W-1:0]*WORD_W +: WORD_W]);
+          $display("DRAM MISMATCH %0s: addr=%h expected=%h DRAM=%h", when, addr_of(w), golden[w],
+                   mem.memory[w[CWORD_W-1:OFF_W]][w[OFF_W-1:0]*WORD_W +: WORD_W]);
         errors = errors + 1;
       end
     end
@@ -83,15 +113,15 @@ module tb_l1d;
   endtask
 
   // One CPU request: inputs change 1 ns before a posedge, as in OpenCache's own TB
-  task access(input w, input [ADDR_W-1:0] addr, input [WORD_W-1:0] data, input [3:0] mask);
+  task access(input w, input [CWORD_W-1:0] wn, input [WORD_W-1:0] data, input [3:0] mask);
     begin
-      cache_csb = 0; cache_web = !w; cache_addr = addr; cache_din = data; cache_wmask = mask;
+      cache_csb = 0; cache_web = !w; cache_addr = addr_of(wn); cache_din = data; cache_wmask = mask;
       #(CLK_HALF * 2);
       wait_stall(stalls);
       if (stalls == 0) hits = hits + 1; else misses = misses + 1;
-      if (!w && cache_dout !== golden[addr]) begin
+      if (!w && cache_dout !== golden[wn]) begin
         if (errors < 10)
-          $display("READ MISMATCH addr=%h expected=%h got=%h", addr, golden[addr], cache_dout);
+          $display("READ MISMATCH addr=%h expected=%h got=%h", addr_of(wn), golden[wn], cache_dout);
         errors = errors + 1;
       end
     end
@@ -102,10 +132,10 @@ module tb_l1d;
     $dumpvars(0, tb_l1d);
 
     // Fill DRAM with random data and mirror it into the golden model
-    for (i = 0; i < (1 << LADDR_W); i = i + 1) begin
+    for (i = 0; i < (1 << CLINE_W); i = i + 1) begin
       mem.memory[i] = {$random, $random, $random, $random};
       for (n = 0; n < WORDS; n = n + 1)
-        golden[{i[LADDR_W-1:0], n[OFF_W-1:0]}] = mem.memory[i][n*WORD_W +: WORD_W];
+        golden[{i[CLINE_W-1:0], n[OFF_W-1:0]}] = mem.memory[i][n*WORD_W +: WORD_W];
     end
 
     // Reset (the cache clears its tag array, so it stalls for a while)
@@ -117,24 +147,22 @@ module tb_l1d;
     // Random reads/writes
     for (i = 0; i < NUM_OPS; i = i + 1) begin
       is_write = $random;
-      // Only 4 tags x 8 sets are used, so lines keep colliding in the
-      // direct-mapped cache -> plenty of conflict misses and dirty evictions
       t = {$random} % 4;
       s = {$random} % 8;
       o = {$random} % 4;
-      a = {t, s, o};
+      c = {t, s, o};
       d = $random;
       m = (i % 4 == 0) ? 4'hf : $random;     // every 4th write a full word
       if (is_write) begin
-        access(1, a, d, m);
+        access(1, c, d, m);
         for (n = 0; n < 4; n = n + 1)
-          if (m[n]) golden[a][n*8 +: 8] = d[n*8 +: 8];
+          if (m[n]) golden[c][n*8 +: 8] = d[n*8 +: 8];
         cache_csb = 1;                    // no new request at the edge where DRAM takes the write
         #(CLK_HALF * 2);
-        check_dram(a, "after write");
+        check_dram(c, "after write");
         writes = writes + 1;
       end else begin
-        access(0, a, 0, 4'hf);
+        access(0, c, 0, 4'hf);
         reads = reads + 1;
       end
       // now and then invalidate the whole cache: with write-through nothing is lost
@@ -149,8 +177,12 @@ module tb_l1d;
     // No flush: DRAM must already hold everything
     cache_csb = 1;
     #(CLK_HALF * 2 * 5);
-    for (i = 0; i < (1 << ADDR_W); i = i + 1)
-      check_dram(i[ADDR_W-1:0], "at the end");
+    for (i = 0; i < (1 << CWORD_W); i = i + 1)
+      check_dram(i[CWORD_W-1:0], "at the end");
+    if (bad_line) begin
+      $display("DRAM: the cache asked for a line it was never given (a tag bit is lost)");
+      errors = errors + 1;
+    end
 
     $display("--------------------------------------------");
     $display("Requests: %0d (%0d reads, %0d writes)", NUM_OPS, reads, writes);

@@ -139,8 +139,8 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   wire \$94 ;
   wire \$96 ;
   wire \$98 ;
-  input [15:0] addr;
-  wire [15:0] addr;
+  input [23:0] addr;
+  wire [23:0] addr;
   input clk;
   wire clk;
   input csb;
@@ -157,8 +157,8 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   reg [31:0] din_reg_next;
   output [31:0] dout;
   reg [31:0] dout;
-  output [13:0] main_addr;
-  reg [13:0] main_addr;
+  output [21:0] main_addr;
+  reg [21:0] main_addr;
   output main_csb;
   reg main_csb;
   output [127:0] main_din;
@@ -179,14 +179,14 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   reg stall;
   reg [3:0] state = 4'h0;
   reg [3:0] state_next;
-  reg [8:0] tag = 9'h000;
-  reg [8:0] tag_next;
+  reg [16:0] tag = 17'h00000;
+  reg [16:0] tag_next;
   reg [4:0] tag_read_addr0;
   reg tag_read_csb0;
-  wire [9:0] tag_read_dout0;
+  wire [17:0] tag_read_dout0;
   reg [4:0] tag_write_addr0;
   reg tag_write_csb0;
-  reg [9:0] tag_write_din0;
+  reg [17:0] tag_write_din0;
   input web;
   wire web;
   reg web_reg = 1'h0;
@@ -196,13 +196,13 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   reg [3:0] wmask_reg = 4'h0;
   reg [3:0] wmask_reg_next;
   assign \$9  = ~  main_stall;
-  assign \$100  = tag_read_dout0[9] &  \$98 ;
+  assign \$100  = tag_read_dout0[17] &  \$98 ;
   assign \$102  = ~  main_stall;
   assign \$104  = web_reg |  \$102 ;
   assign \$106  = ~  main_stall;
   assign \$108  = ~  main_stall;
-  assign \$110  = tag_read_dout0[8:0] ==  tag;
-  assign \$112  = tag_read_dout0[9] &  \$110 ;
+  assign \$110  = tag_read_dout0[16:0] ==  tag;
+  assign \$112  = tag_read_dout0[17] &  \$110 ;
   assign \$115  = 1'h0 +  offset;
   assign \$117  = \$115  *  6'h20;
   assign \$114  = data_read_dout0 >> \$117 ;
@@ -214,59 +214,59 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   assign \$128  = ~  main_stall;
   assign \$130  = ~  main_stall;
   assign \$132  = ~  main_stall;
-  assign \$134  = tag_read_dout0[8:0] ==  tag;
-  assign \$136  = tag_read_dout0[9] &  \$134 ;
+  assign \$134  = tag_read_dout0[16:0] ==  tag;
+  assign \$136  = tag_read_dout0[17] &  \$134 ;
   assign \$138  = ~  web_reg;
   assign \$140  = ~  main_stall;
-  assign \$142  = tag_read_dout0[8:0] ==  tag;
-  assign \$144  = tag_read_dout0[9] &  \$142 ;
+  assign \$142  = tag_read_dout0[16:0] ==  tag;
+  assign \$144  = tag_read_dout0[17] &  \$142 ;
   assign \$146  = ~  web_reg;
   assign \$148  = ~  main_stall;
   assign \$14  = set +  1'h1;
-  assign \$150  = tag_read_dout0[8:0] ==  tag;
-  assign \$152  = tag_read_dout0[9] &  \$150 ;
+  assign \$150  = tag_read_dout0[16:0] ==  tag;
+  assign \$152  = tag_read_dout0[17] &  \$150 ;
   assign \$154  = ~  web_reg;
   assign \$156  = ~  main_stall;
   assign \$158  = ~  web_reg;
-  assign \$160  = tag_read_dout0[8:0] ==  tag;
-  assign \$162  = tag_read_dout0[9] &  \$160 ;
+  assign \$160  = tag_read_dout0[16:0] ==  tag;
+  assign \$162  = tag_read_dout0[17] &  \$160 ;
   assign \$164  = ~  main_stall;
   assign \$166  = web_reg |  \$164 ;
   assign \$168  = ~  main_stall;
-  assign \$16  = tag_read_dout0[8:0] ==  tag;
+  assign \$16  = tag_read_dout0[16:0] ==  tag;
   assign \$170  = ~  main_stall;
-  assign \$172  = tag_read_dout0[8:0] ==  tag;
-  assign \$174  = tag_read_dout0[9] &  \$172 ;
+  assign \$172  = tag_read_dout0[16:0] ==  tag;
+  assign \$174  = tag_read_dout0[17] &  \$172 ;
   assign \$176  = ~  main_stall;
   assign \$178  = web_reg |  \$176 ;
   assign \$180  = ~  main_stall;
   assign \$182  = ~  main_stall;
-  assign \$184  = tag_read_dout0[8:0] ==  tag;
-  assign \$186  = tag_read_dout0[9] &  \$184 ;
+  assign \$184  = tag_read_dout0[16:0] ==  tag;
+  assign \$186  = tag_read_dout0[17] &  \$184 ;
   assign \$188  = ~  main_stall;
-  assign \$18  = tag_read_dout0[9] &  \$16 ;
+  assign \$18  = tag_read_dout0[17] &  \$16 ;
   assign \$190  = web_reg |  \$188 ;
   assign \$192  = ~  main_stall;
   assign \$194  = ~  main_stall;
-  assign \$196  = tag_read_dout0[8:0] ==  tag;
-  assign \$198  = tag_read_dout0[9] &  \$196 ;
-  assign \$1  = tag_read_dout0[8:0] ==  tag;
+  assign \$196  = tag_read_dout0[16:0] ==  tag;
+  assign \$198  = tag_read_dout0[17] &  \$196 ;
+  assign \$1  = tag_read_dout0[16:0] ==  tag;
   assign \$200  = ~  main_stall;
   assign \$202  = web_reg |  \$200 ;
   assign \$204  = ~  main_stall;
   assign \$206  = ~  main_stall;
   assign \$208  = ~  main_stall;
   assign \$20  = ~  main_stall;
-  assign \$210  = tag_read_dout0[8:0] ==  tag;
-  assign \$212  = tag_read_dout0[9] &  \$210 ;
+  assign \$210  = tag_read_dout0[16:0] ==  tag;
+  assign \$212  = tag_read_dout0[17] &  \$210 ;
   assign \$214  = ~  web_reg;
   assign \$216  = ~  main_stall;
   assign \$218  = ~  main_stall;
   assign \$220  = ~  web_reg;
   assign \$222  = ~  main_stall;
   assign \$224  = ~  main_stall;
-  assign \$226  = tag_read_dout0[8:0] ==  tag;
-  assign \$228  = tag_read_dout0[9] &  \$226 ;
+  assign \$226  = tag_read_dout0[16:0] ==  tag;
+  assign \$228  = tag_read_dout0[17] &  \$226 ;
   assign \$22  = web_reg |  \$20 ;
   assign \$230  = ~  web_reg;
   assign \$232  = ~  main_stall;
@@ -274,43 +274,43 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   assign \$236  = ~  web_reg;
   assign \$238  = ~  main_stall;
   assign \$240  = ~  main_stall;
-  assign \$242  = tag_read_dout0[8:0] ==  tag;
-  assign \$244  = tag_read_dout0[9] &  \$242 ;
+  assign \$242  = tag_read_dout0[16:0] ==  tag;
+  assign \$244  = tag_read_dout0[17] &  \$242 ;
   assign \$246  = ~  web_reg;
   assign \$248  = ~  main_stall;
   assign \$24  = ~  main_stall;
   assign \$250  = ~  main_stall;
   assign \$252  = ~  web_reg;
   assign \$254  = ~  main_stall;
-  assign \$256  = tag_read_dout0[8:0] ==  tag;
-  assign \$258  = tag_read_dout0[9] &  \$256 ;
+  assign \$256  = tag_read_dout0[16:0] ==  tag;
+  assign \$258  = tag_read_dout0[17] &  \$256 ;
   assign \$260  = ~  web_reg;
   assign \$262  = ~  main_stall;
   assign \$264  = ~  web_reg;
   assign \$266  = ~  main_stall;
   assign \$26  = ~  main_stall;
-  assign \$28  = tag_read_dout0[8:0] ==  tag;
-  assign \$30  = tag_read_dout0[9] &  \$28 ;
+  assign \$28  = tag_read_dout0[16:0] ==  tag;
+  assign \$30  = tag_read_dout0[17] &  \$28 ;
   assign \$32  = ~  main_stall;
   assign \$34  = web_reg |  \$32 ;
   assign \$36  = ~  main_stall;
   assign \$38  = ~  main_stall;
-  assign \$3  = tag_read_dout0[9] &  \$1 ;
-  assign \$40  = tag_read_dout0[8:0] ==  tag;
-  assign \$42  = tag_read_dout0[9] &  \$40 ;
+  assign \$3  = tag_read_dout0[17] &  \$1 ;
+  assign \$40  = tag_read_dout0[16:0] ==  tag;
+  assign \$42  = tag_read_dout0[17] &  \$40 ;
   assign \$44  = ~  main_stall;
   assign \$46  = web_reg |  \$44 ;
   assign \$48  = ~  main_stall;
   assign \$50  = ~  main_stall;
-  assign \$52  = tag_read_dout0[8:0] ==  tag;
-  assign \$54  = tag_read_dout0[9] &  \$52 ;
+  assign \$52  = tag_read_dout0[16:0] ==  tag;
+  assign \$54  = tag_read_dout0[17] &  \$52 ;
   assign \$56  = ~  main_stall;
   assign \$58  = web_reg |  \$56 ;
   assign \$5  = ~  main_stall;
   assign \$60  = ~  main_stall;
   assign \$62  = ~  main_stall;
-  assign \$64  = tag_read_dout0[8:0] ==  tag;
-  assign \$66  = tag_read_dout0[9] &  \$64 ;
+  assign \$64  = tag_read_dout0[16:0] ==  tag;
+  assign \$66  = tag_read_dout0[17] &  \$64 ;
   assign \$68  = ~  main_stall;
   assign \$70  = web_reg |  \$68 ;
   assign \$72  = ~  main_stall;
@@ -318,8 +318,8 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   assign \$76  = set ==  5'h1f;
   assign \$78  = ~  csb;
   assign \$7  = web_reg |  \$5 ;
-  assign \$80  = tag_read_dout0[8:0] ==  tag;
-  assign \$82  = tag_read_dout0[9] &  \$80 ;
+  assign \$80  = tag_read_dout0[16:0] ==  tag;
+  assign \$82  = tag_read_dout0[17] &  \$80 ;
   assign \$84  = ~  main_stall;
   assign \$86  = web_reg |  \$84 ;
   assign \$88  = ~  main_stall;
@@ -327,7 +327,7 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   assign \$92  = set ==  addr[6:2];
   assign \$94  = ~  main_stall;
   assign \$96  = set ==  addr[6:2];
-  assign \$98  = tag_read_dout0[8:0] ==  tag;
+  assign \$98  = tag_read_dout0[16:0] ==  tag;
   always @(posedge clk)
     state <= state_next;
   always @(posedge clk)
@@ -622,10 +622,10 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   end
   always @* begin
     if (\$auto$verilog_backend.cc:2189:dump_module$8 ) begin end
-    tag_write_din0 = 10'h000;
+    tag_write_din0 = 18'h00000;
     casez (state)
       4'h0:
-          tag_write_din0 = 10'h000;
+          tag_write_din0 = 18'h00000;
       4'h2:
           ;
       4'h3:
@@ -1130,7 +1130,7 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
   end
   always @* begin
     if (\$auto$verilog_backend.cc:2189:dump_module$8 ) begin end
-    main_addr = 14'h0000;
+    main_addr = 22'h000000;
     casez (state)
       4'h0:
           ;
@@ -1166,7 +1166,7 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
       4'h4:
           casez (\$254 )
             1'h1:
-                main_addr = { tag_read_dout0[8:0], set };
+                main_addr = { tag_read_dout0[16:0], set };
           endcase
     endcase
   end
@@ -1450,29 +1450,29 @@ module l1d(main_web, main_addr, main_din, main_dout, main_stall, clk, rst, csb, 
       4'h0:
           ;
       4'h2:
-          tag_next = addr[15:7];
+          tag_next = addr[23:7];
       4'h3:
           casez (\$3 )
             1'h1:
                 casez (\$7 )
                   1'h1:
-                      tag_next = addr[15:7];
+                      tag_next = addr[23:7];
                 endcase
           endcase
       4'h7:
           casez (\$9 )
             1'h1:
-                tag_next = addr[15:7];
+                tag_next = addr[23:7];
           endcase
       4'h4:
           casez (\$11 )
             1'h1:
-                tag_next = addr[15:7];
+                tag_next = addr[23:7];
           endcase
     endcase
     casez (rst)
       1'h1:
-          tag_next = 9'h000;
+          tag_next = 17'h00000;
     endcase
   end
   always @* begin

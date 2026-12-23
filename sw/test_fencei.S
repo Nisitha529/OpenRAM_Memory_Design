@@ -15,8 +15,8 @@
 //   8  fence.i counts as one instruction
 #include "common.h"
 
-#define CODE   0x18000                  // where the routines are written
-#define BUF    0x20000
+#define CODE   (RAM_BASE + 0x18000)                  // where the routines are written
+#define BUF    (RAM_BASE + 0x20000)
 
 // the instruction "addi a0, a0, imm"
 #define ADDI_A0(imm)   (((imm) << 20) | (10 << 15) | (10 << 7) | 0x13)

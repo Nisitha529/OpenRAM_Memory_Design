@@ -11,7 +11,7 @@
 // s7 counts the traps the checks expect.
 #include "common.h"
 
-#define BUF   0x20000
+#define BUF   (RAM_BASE + 0x20000)
 
 // one more trap, with this cause, taken by the instruction at this label
 .macro TRAPPED cause, where, num
@@ -290,21 +290,22 @@ t_beq:
   // ---- 13. mstatus: MIE moves to MPIE on a trap and back on mret ----
   // (no interrupt sources yet, so MIE = 1 is safe)
   csrr a0, mstatus
-  CHECK a0, 0x1880, 77         // MPP = 11 (machine), MPIE = 1 after the mrets above
+  CHECK a0, 0x0080, 77         // MPIE = 1 after the mrets above; MPP = 00 (user, the least
+                               // privileged mode) after an mret
   csrsi mstatus, 8
 t_ms0:
   ecall
   TRAPPED 11, t_ms0, 78
   CHECK s5, 0x1880, 79         // in the handler: MPIE = old MIE = 1, MIE = 0
   csrr a0, mstatus
-  CHECK a0, 0x1888, 80         // after mret: MIE = 1 again
+  CHECK a0, 0x0088, 80         // after mret: MIE = 1 again
   csrci mstatus, 8
 t_ms1:
   ecall
   TRAPPED 11, t_ms1, 81
   CHECK s5, 0x1800, 82
   csrr a0, mstatus
-  CHECK a0, 0x1880, 83
+  CHECK a0, 0x0080, 83
 
   // ---- 14. rule 5: a CSR write is seen by the very next instruction ----
   la   t0, handler2
@@ -327,6 +328,8 @@ t_ms1:
   CHECK a0, 0x100, 88          // mepc holds 4-byte aligned addresses only
   la   t0, r_mret
   csrw mepc, t0
+  li   t0, 0x1800
+  csrs mstatus, t0             // MPP = machine: an mret since the last trap left it at user
   mret                         // an mret outside a handler: a jump to mepc
   j    fail
 r_mret:

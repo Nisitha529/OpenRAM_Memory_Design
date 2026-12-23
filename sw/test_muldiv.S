@@ -12,8 +12,8 @@
 //    to an 800-byte array (more than the 512-byte L1D), then summing it back.
 #include "common.h"
 
-#define BUF   0x20000         // scratch words (section 2)
-#define ARR   0x21000         // 200 words (section 3)
+#define BUF   (RAM_BASE + 0x20000)        // scratch words (section 2)
+#define ARR   (RAM_BASE + 0x21000)        // 200 words (section 3)
 
   .macro T op, a, b, exp, num
   li   s0, \a
@@ -148,7 +148,7 @@ _start:
   CHECK a1, 0xfff552e2, 107
   li   t0, 0x5a5a1234
   sw   t0, 8(s3)
-  li   s0, 0x8000
+  li   s0, 0x20008000
   li   s1, 4
   mul  a0, s0, s1          // = BUF
   lw   a1, 8(a0)           // product as the load address
@@ -176,9 +176,9 @@ _start:
   sw   a0, 4(s3)           // remainder as store data
   lw   a1, 4(s3)
   CHECK a1, 0xfffffffe, 113
-  li   s0, 0x40000
-  li   s1, 2
-  divu a0, s0, s1          // = BUF
+  li   s0, 0x7ffe0000
+  li   s1, -1
+  div  a0, s0, s1          // = BUF (0x8002_0000)
   lw   a1, 8(a0)           // quotient as the load address
   CHECK a1, 0x5a5a1234, 114
   li   s0, 0x7ffffff0
@@ -239,9 +239,9 @@ _start:
 2:
   CHECK a0, 0x0000007d, 127
   la   t0, 3f
-  slli t0, t0, 1
-  li   s1, 2
-  divu t1, t0, s1
+  sub  t0, x0, t0
+  li   s1, -1
+  div  t1, t0, s1            // the address again (RAM is above 2^31)
   jalr x0, 0(t1)            // jump target straight from a divide
   j    fail
 3:

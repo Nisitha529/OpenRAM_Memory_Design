@@ -11,7 +11,7 @@
 // 4. Ping-pong between addresses that collide in L1 and in both L2 ways.
 #include "common.h"
 
-#define BASE   0x10000
+#define BASE   (RAM_BASE + 0x10000)
 #define REGION 1024          // bytes
 #define NREG   4
 #define WORDS  (REGION/4)

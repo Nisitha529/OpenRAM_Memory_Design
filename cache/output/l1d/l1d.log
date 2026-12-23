@@ -9,7 +9,7 @@
 |=========        Development help: openram-dev-group@ucsc.edu        =========|
 |=========                See LICENSE for license info                =========|
 |==============================================================================|
-** Start: 12/22/2026 21:17:33
+** Start: 12/23/2026 10:53:48
 
 Cache type: Data
 Word size: 32
@@ -25,5 +25,5 @@ Config: Writing to /media/nisitha/My_Passport/MOODLE/OpenRAM_Project/OpenRAM_Mem
 Config: Writing to /media/nisitha/My_Passport/MOODLE/OpenRAM_Project/OpenRAM_Memory_Design/cache/output/l1d/l1d_tag_array_config.py
 ** Config: 0.0 seconds
 Verilog: Writing to /media/nisitha/My_Passport/MOODLE/OpenRAM_Project/OpenRAM_Memory_Design/cache/output/l1d/l1d.v
-** Verilog: 0.3 seconds
-** End: 0.3 seconds
+** Verilog: 0.2 seconds
+** End: 0.2 seconds

@@ -1,0 +1,22 @@
+# Bare-metal Rust program for milestone 3 (docs/ROADMAP.md): it prints over the UART,
+# receives a typed line by interrupt (UART -> PLIC -> machine external interrupt), and
+# tests the RAM. sw/Makefile builds it (make -C sw rust); sim/run.sh rust runs it.
+[package]
+name = "m3_demo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+# Test 1 MB of RAM instead of all of it (for the regular regression)
+quick = []
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.dev]
+panic = "abort"

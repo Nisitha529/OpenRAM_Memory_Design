@@ -12,16 +12,22 @@
 // never reads a stale value.
 //
 //   address   name                 contents
-//   0x300     mstatus              MIE (bit 3), MPIE (bit 7); MPP (12:11) reads 11, the only mode
+//   0x300     mstatus              MIE (bit 3), MPIE (bit 7), MPP (12:11); with user mode (EN_U)
+//                                  also MPRV (17) and TW (21). MPP holds 11 (machine) or 00
+//                                  (user): 01 and 10 become 00, as on Spike. Without user mode
+//                                  MPP reads 11 and MPRV, TW read 0
 //   0x301     misa                 register width (top two bits) and extensions, from the
 //                                  parameters (RV32IMA = 0x40001101); writes are ignored
 //   0x304     mie                  MSIE (3), MTIE (7), MEIE (11)
 //   0x305     mtvec                trap handler address (direct mode, 4-byte aligned)
+//   0x306     mcounteren           with user mode only: CY (0), TM (1), IR (2) let user mode read
+//                                  cycle, time and instret
 //   0x340     mscratch             free for the trap handler
 //   0x341     mepc                 address of the instruction that trapped
 //   0x342     mcause               trap cause (top bit: interrupt)
 //   0x343     mtval                faulting address, or the illegal instruction's bits
-//   0x344     mip                  pending interrupts: reads 0 until interrupts exist
+//   0x344     mip                  pending interrupts: MSIP (3), MTIP (7), MEIP (11), straight
+//                                  from the inputs; read-only (software clears them at the source)
 //   0xB00     mcycle,   0xC00 cycle     clock cycles, low word (cycle: read-only)
 //   0xB80     mcycleh,  0xC80 cycleh    high word (32-bit registers only)
 //   0xB02     minstret, 0xC02 instret   instructions committed, low word
@@ -37,6 +43,21 @@
 // cycle as the reader moves on, so the value read is exactly the number of
 // instructions before the reader. A write to minstret or minstreth replaces the
 // writing instruction's own increment, as the RISC-V specification requires.
+//
+// Privilege (EN_U): the core runs in machine or user mode. A trap enters machine mode and
+// saves the old mode in MPP; mret returns to the mode in MPP and sets MPP to user, the least
+// privileged mode, and clears MPRV if it returns to user mode. In user mode, allowed is 0 for
+// every CSR except cycle and instret (and their high words) with their mcounteren bit set;
+// the controller then raises an illegal-instruction trap. MPRV and TW are only stored: there
+// is no address translation or protection yet, and wfi always finishes at once (the
+// controller makes wfi illegal in user mode while TW = 1, as Spike does).
+//
+// Interrupts (TRAP-6): irq_valid says that an interrupt is pending, enabled in mie and
+// allowed by mstatus.MIE (in user mode machine interrupts are always allowed); irq_code is its cause, the highest of external (11), software
+// (3) and timer (7). Both come from flip-flops, so they follow a change of mie, MIE or
+// an input one cycle late. That is early enough: an instruction that changes mie or MIE
+// makes the core fetch again, so the next instruction reaches the execute stage, where
+// the interrupt is taken, at least two cycles later.
 //
 // DATA_WIDTH is 32 or 64. With 64-bit registers one read returns a whole counter,
 // so the high words do not exist there. CSR addresses (12 bits), the cause code
@@ -70,6 +91,15 @@ module csr #(
   input      [DATA_WIDTH-1:0] epc,
   input      [DATA_WIDTH-1:0] tval,
   input             mret,         // return from a trap now
+  input             intr,         // the trap taken now is an interrupt
+  input             irq_software, // MSIP, from the CLINT
+  input             irq_timer,    // MTIP, from the CLINT
+  input             irq_external, // MEIP, from the interrupt controller (milestone 3)
+  output reg        irq_valid,    // an enabled interrupt is pending
+  output reg [3:0]  irq_code,     // ... its cause
+  output            priv_u,       // the core runs in user mode
+  output            tw,           // mstatus.TW
+  output            allowed,      // the current mode may use the CSR at raddr
   output     [DATA_WIDTH-1:0] mtvec,
   output     [DATA_WIDTH-1:0] mepc
 );
@@ -82,6 +112,10 @@ module csr #(
   localparam [1:0]  MISA_MXL = RV32 ? 2'd1 : 2'd2;
 
   reg        st_mie, st_mpie;     // mstatus
+  reg        priv_m;              // 1: machine mode, 0: user mode
+  reg        st_mpp;              // MPP: 1 machine (11), 0 user (00)
+  reg        st_mprv, st_tw;      // stored only (user mode)
+  reg  [2:0] cen;                 // mcounteren: CY, TM, IR
   reg        ie_ms, ie_mt, ie_me; // mie
   reg [DATA_WIDTH-1:2] tvec_q;
   reg [DATA_WIDTH-1:0] scratch_q;
@@ -95,6 +129,11 @@ module csr #(
   assign mtvec    = {tvec_q, 2'b00};
   assign mepc     = {epc_q, 2'b00};
   assign readonly = (raddr[11:10] == 2'b11);
+  assign priv_u   = ~priv_m;
+  assign tw       = st_tw;
+  // user mode may read cycle(h) with CY and instret(h) with IR, and nothing else
+  assign allowed  = priv_m | ((raddr[11:8] == 4'hC) & (((raddr[6:0] == 7'h00) & cen[0]) |
+                                                         ((raddr[6:0] == 7'h02) & cen[2])));
 
   wire [63:0] instret_now = instret_q + {63'd0, commit_m};
 
@@ -105,15 +144,20 @@ module csr #(
   always @(*) begin
     exists = 1'b1;
     case (raddr)
-      12'h300: rdata = {{(DATA_WIDTH-13){1'b0}}, 2'b11, 3'd0, st_mpie, 3'd0, st_mie, 3'd0};
+      12'h300: rdata = {{(DATA_WIDTH-22){1'b0}}, st_tw, 3'd0, st_mprv, 4'd0, st_mpp, st_mpp, 3'd0,
+                        st_mpie, 3'd0, st_mie, 3'd0};
       12'h301: rdata = {MISA_MXL, {(DATA_WIDTH-28){1'b0}}, MISA_EXT};
       12'h304: rdata = {{(DATA_WIDTH-12){1'b0}}, ie_me, 3'd0, ie_mt, 3'd0, ie_ms, 3'd0};
       12'h305: rdata = mtvec;
+      12'h306: begin
+        rdata  = {{(DATA_WIDTH-3){1'b0}}, cen};
+        exists = HAS_U;
+      end
       12'h340: rdata = scratch_q;
       12'h341: rdata = mepc;
       12'h342: rdata = {cause_int, {(DATA_WIDTH-5){1'b0}}, cause_q};
       12'h343: rdata = tval_q;
-      12'h344: rdata = {DATA_WIDTH{1'b0}};
+      12'h344: rdata = {{(DATA_WIDTH-12){1'b0}}, irq_external, 3'd0, irq_timer, 3'd0, irq_software, 3'd0};
       12'hB00, 12'hC00: rdata = cycle_q[DATA_WIDTH-1:0];
       12'hB80, 12'hC80: begin
         rdata  = {{(DATA_WIDTH-32){1'b0}}, cycle_q[63:32]};
@@ -138,6 +182,11 @@ module csr #(
     if (reset) begin
       st_mie    <= 1'b0;
       st_mpie   <= 1'b0;
+      priv_m    <= 1'b1;
+      st_mpp    <= 1'b1;
+      st_mprv   <= 1'b0;
+      st_tw     <= 1'b0;
+      cen       <= 3'd0;
       ie_ms     <= 1'b0;
       ie_mt     <= 1'b0;
       ie_me     <= 1'b0;
@@ -146,6 +195,8 @@ module csr #(
       epc_q     <= {(DATA_WIDTH-2){1'b0}};
       cause_int <= 1'b0;
       cause_q   <= 4'd0;
+      irq_valid <= 1'b0;
+      irq_code  <= 4'd0;
       tval_q    <= {DATA_WIDTH{1'b0}};
       cycle_q   <= 64'd0;
       instret_q <= 64'd0;
@@ -161,7 +212,16 @@ module csr #(
 
       if (we) begin
         case (waddr)
-          12'h300: begin st_mie <= wdata[3]; st_mpie <= wdata[7]; end
+          12'h300: begin
+            st_mie  <= wdata[3];
+            st_mpie <= wdata[7];
+            if (HAS_U) begin
+              st_mpp  <= (wdata[12:11] == 2'b11);
+              st_mprv <= wdata[17];
+              st_tw   <= wdata[21];
+            end
+          end
+          12'h306: if (HAS_U) cen <= wdata[2:0];
           12'h304: begin ie_ms <= wdata[3]; ie_mt <= wdata[7]; ie_me <= wdata[11]; end
           12'h305: tvec_q    <= wdata[DATA_WIDTH-1:2];
           12'h340: scratch_q <= wdata;
@@ -172,16 +232,24 @@ module csr #(
         endcase
       end
 
+      irq_valid <= (st_mie | ~priv_m) & ((irq_external & ie_me) | (irq_software & ie_ms) | (irq_timer & ie_mt));
+      irq_code  <= (irq_external & ie_me) ? 4'd11 : (irq_software & ie_ms) ? 4'd3 : 4'd7;
+
       if (trap) begin
         epc_q     <= epc[DATA_WIDTH-1:2];
-        cause_int <= 1'b0;
+        cause_int <= intr;
         cause_q   <= cause;
         tval_q    <= tval;
         st_mpie   <= st_mie;
         st_mie    <= 1'b0;
+        st_mpp    <= priv_m;
+        priv_m    <= 1'b1;
       end else if (mret) begin
         st_mie    <= st_mpie;
         st_mpie   <= 1'b1;
+        priv_m    <= st_mpp;
+        st_mpp    <= ~HAS_U;                      // the least privileged mode
+        if (!st_mpp) st_mprv <= 1'b0;             // back to user mode
       end
     end
   end

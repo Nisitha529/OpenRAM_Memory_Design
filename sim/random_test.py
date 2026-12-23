@@ -12,11 +12,16 @@ What the programs do: arithmetic, multiply and divide with a few registers used 
 and again (forwarding, stalls), loads and stores of all sizes at addresses that collide
 in the caches, atomics, forward branches and jumps, a loop around everything, ecall and
 ebreak, CSR reads and writes, illegal instructions, misaligned loads, stores, atomics
-and jumps, and code that the program writes itself and runs after fence.i. A handler
-returns behind every trap. At the end every program stores its
+and jumps, loads, stores and atomics at addresses with nothing behind them (access
+faults), and code that the program writes itself and runs after fence.i. A handler
+returns behind every trap. Half of the programs (seeds 2, 3, 6, 7, ...) also run with a
+timer interrupt every 200 to 711 cycles; its handler leaves no trace, so compare_trace.py
+can skip it and check that the program goes on exactly as on Spike, which never takes
+an interrupt. At the end every program stores its
 registers and reads back all its data, so that a wrong store anywhere shows up.
-What they avoid, because the core and Spike may differ there: addresses outside the
-memory, and reading the cycle counter.
+What they avoid, because the core and Spike may differ there: devices (Spike sees plain
+memory there), instruction fetches from empty addresses (the handler could not come
+back), and reading the cycle counter.
 
 Environment, set by run.sh: tb_ideal, tb_cached, SPIKE, SPIKE_OPTIONS.
 """
@@ -31,9 +36,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SW = os.path.join(HERE, "..", "sw")
 OUT = "random"                              # in sim/build
 
-BASES = {8: 0x20400, 9: 0x20C00, 18: 0x22400, 19: 0x28800}     # x8 x9 x18 x19: data areas
+RAM = 0x80000000                            # RAM starts here (sw/link.ld)
+BASES = {8: RAM + 0x20400, 9: RAM + 0x20C00, 18: RAM + 0x22400, 19: RAM + 0x28800}   # data areas
 REACH = 1024                                # no access is further from its base than this
-CODE = 0x18000                              # where programs write code (16 slots of 32 bytes)
+CODE = RAM + 0x18000                        # where programs write code (16 slots of 32 bytes)
+SAVE = RAM + 0x30000                        # the interrupt handler's save area
+TOHOST = RAM + 0x3FF00
+MTIME, MTIMECMP = 0x0200BFF8, 0x02004000     # CLINT
+EMPTY = [0x00800000, 0x20000000, 0x50000000, 0x84100000, 0xF0000000]   # nothing there, here or on Spike
 LOOP, ADDR = 25, 1                          # loop counter, scratch address
 HANDLER = (4, 26, 27)                       # used by the trap handler
 FREE = [r for r in range(2, 32) if r not in BASES and r not in HANDLER and r not in (LOOP, ADDR)]
@@ -50,6 +60,7 @@ HARMLESS = [0x33, 0x13, 0x3B, 0x1B, 0x53, 0x0B, 0x2B, 0x57, 0x5B, 0x7B, 0x43, 0x
 
 def program(seed, length=350):
     r = random.Random(seed)
+    interrupts = seed // 2 % 2 == 1
     hot = r.sample(FREE, 4)
     labels, waiting = 0, []                 # waiting: [instructions left, forward label]
 
@@ -109,8 +120,22 @@ def program(seed, length=350):
         out += ["addi x%d, x%d, %d" % (ADDR, ADDR, away), sc()]
         return out + ["addi x%d, x%d, %d" % (ADDR, ADDR, -away), sc()]
 
+    def empty():
+        # an access to an address with nothing behind it: an access fault (TRAP-7), or the
+        # misalignment if it is also misaligned
+        out = ["li x%d, 0x%x" % (ADDR, r.choice(EMPTY))]
+        there = "(x%d)" % ADDR
+        kind = r.random()
+        if kind < 0.7:
+            op = r.choice("lb lbu lh lhu lw sb sh sw".split())
+            size = {"b": 1, "h": 2, "w": 4}[op[1]]
+            reg = src() if op[0] == "s" else dst()
+            return out + ["%s %s, %d(x%d)" % (op, reg, offset(size), ADDR)]
+        return out + [r.choice(["lr.w %s, %s" % (dst(), there), "sc.w %s, %s, %s" % (dst(), src(), there),
+                                "%s %s, %s, %s" % (r.choice(AMO), dst(), src(), there)])]
+
     def csr():
-        name = r.choice(["mscratch"] * 4 + ["mepc", "mtval", "minstret", "instret", "instreth", "misa",
+        name = r.choice(["mscratch" if not interrupts else "mepc"] * 4 + ["mepc", "mtval", "minstret", "instret", "instreth", "misa",
                                             "mhartid", "mstatus", "mcause", "mie", "0x7c0", "0xc00", "0xf14"])
         if name in ("instret", "instreth", "misa", "mhartid", "mie"):
             return ["csrr %s, %s" % (dst(), name)]
@@ -190,9 +215,15 @@ def program(seed, length=350):
             return [illegal()]
         if k < 0.985:
             return csr()
+        if k < 0.993:
+            return empty()
         return [r.choice(["fence", "fence.i", "wfi", "nop"])]
 
     out = [".section .text.init", ".globl _start", "_start:", "la x5, handler", "csrw mtvec, x5"]
+    if interrupts:                          # the first timer interrupt 100 cycles from now
+        out += ["li x5, 0x%x" % SAVE, "csrw mscratch, x5", "li x6, 0x%x" % (r.getrandbits(31) | 1), "sw x6, 8(x5)",
+                "li x5, 0x%x" % MTIME, "lw x6, 0(x5)", "addi x6, x6, 100", "li x5, 0x%x" % MTIMECMP,
+                "sw x6, 0(x5)", "sw x0, 4(x5)", "li x5, 0x80", "csrw mie, x5", "csrsi mstatus, 8"]
     out += ["li x%d, 0x%x" % b for b in BASES.items()]
     for x in FREE:
         out.append("li x%d, %d" % (x, r.choice([0, 1, -1, -2**31, 2**31 - 1, r.getrandbits(32) - 2**31,
@@ -212,8 +243,22 @@ def program(seed, length=350):
         out += ["li x5, 0x%x" % (base - REACH), "li x6, 0x%x" % (base + REACH), "1:"]
         out += ["lw x%d, %d(x5)" % (10 + i, 4 * i) for i in range(8)]
         out += ["addi x5, x5, 32", "bne x5, x6, 1b"]
-    out += ["li x5, 0x3ff00", "li x6, 1", "sw x6, 0(x5)", "1: j 1b"]
-    out += [".balign 4", "handler:", "csrr x26, mcause", "csrr x27, mtval", "csrr x4, mepc"]
+    if interrupts:                          # none after the end: the testbench checks memory then
+        out += ["csrci mstatus, 8"]
+    out += ["li x5, 0x%x" % TOHOST, "li x6, 1", "sw x6, 0(x5)", "1: j 1b"]
+    out += [".balign 4", "handler:"]
+    if interrupts:                          # a timer interrupt: the next one, and back with no trace
+        out += ["csrrw x4, mscratch, x4", "sw x5, 0(x4)", "sw x6, 4(x4)", "csrr x5, mcause", "bgez x5, 7f",
+                "lw x6, 8(x4)", "slli x5, x6, 13", "xor x6, x6, x5", "srli x5, x6, 17", "xor x6, x6, x5",
+                "slli x5, x6, 5", "xor x6, x6, x5", "sw x6, 8(x4)", "andi x6, x6, 511", "addi x6, x6, 200",
+                # mcause must say machine timer and mtval must be 0; if not, mark a word that the
+                # program reads back at the end (Spike never runs this handler, so it stays 0 there)
+                "csrr x5, mtval", "bnez x5, 8f", "csrr x5, mcause", "slli x5, x5, 1", "addi x5, x5, -14", "beqz x5, 9f",
+                "8:", "li x5, 0x%x" % (BASES[8] - REACH), "sw x4, 0(x5)", "9:",
+                "li x5, 0x%x" % MTIME, "lw x5, 0(x5)", "add x6, x6, x5", "li x5, 0x%x" % MTIMECMP, "sw x6, 0(x5)",
+                "lw x5, 0(x4)", "lw x6, 4(x4)", "csrrw x4, mscratch, x4", "mret",
+                "7:", "lw x5, 0(x4)", "lw x6, 4(x4)", "csrrw x4, mscratch, x4"]
+    out += ["csrr x26, mcause", "csrr x27, mtval", "csrr x4, mepc"]
     if seed % 2:
         out += ["csrr x26, mstatus", "sw x27, -1020(x8)"]
     out += ["addi x4, x4, 4", "csrw mepc, x4", "mret"]
@@ -225,18 +270,18 @@ def run(command, **options):
 
 
 def test(seed):
-    """Run one program. Returns (seed, [problem, ...], instructions, traps, stopped early)."""
+    """Run one program. Returns (seed, [problem, ...], instructions, traps, stopped early, interrupts)."""
     name = "%s/r%d" % (OUT, seed)
     with open(name + ".S", "w") as f:
         f.write(program(seed))
     build = run(["riscv64-unknown-elf-gcc", "-march=rv32ima", "-mabi=ilp32", "-nostdlib", "-nostartfiles",
                  "-T", SW + "/link.ld", "-o", name + ".elf", name + ".S"])
     if build.returncode:
-        return seed, ["seed %d does not assemble:\n%s" % (seed, build.stderr[:500])], 0, 0, 0
+        return seed, ["seed %d does not assemble:\n%s" % (seed, build.stderr[:500])], 0, 0, 0, 0
     run(["riscv64-unknown-elf-objcopy", "-O", "binary", name + ".elf", name + ".bin"], check=True)
     run([sys.executable, SW + "/bin2hex.py", name + ".bin", name + ".hex"], check=True)
 
-    problems, instructions, traps, early = [], 0, 0, 0
+    problems, instructions, traps, early, irqs = [], 0, 0, 0, 0
     ideal, cached = os.environ["tb_ideal"].split(), os.environ["tb_cached"].split()
     for how, command in (("memory", ideal), ("stalls", ideal + ["+stall=%d" % (10 + seed % 60)]), ("caches", cached)):
         trace = "%s.%s" % (name, how)
@@ -248,6 +293,7 @@ def test(seed):
                 ["--instructions=%d" % limit, "--log=%s.spike" % name, name + ".elf"])
         result = run([sys.executable, HERE + "/compare_trace.py", "seed %d (%s)" % (seed, how), trace, name + ".spike"])
         found = re.search(r"\((\d+) instructions, (\d+) traps", result.stdout)
+        taken = re.search(r"(\d+) interrupts", result.stdout)
         if result.returncode or not found:
             problems.append(result.stdout + result.stderr)
         elif not re.search(r"^RESULT  : PASS", log, re.M):
@@ -256,10 +302,11 @@ def test(seed):
             instructions += int(found[1])
             traps += int(found[2])
             early += "stopped at" in result.stdout
+            irqs += int(taken[1]) if taken else 0
     if not problems:
         for ending in "S elf bin hex spike memory stalls caches".split():
             os.remove("%s.%s" % (name, ending))
-    return seed, problems, instructions, traps, early
+    return seed, problems, instructions, traps, early, irqs
 
 
 def main():
@@ -273,8 +320,9 @@ def main():
     for seed, problems, *_ in failed[:3]:
         print("--- seed %d" % seed)
         print(problems[0].rstrip())
-    print("%d random programs (seeds %d to %d), three runs each: %d instructions, %d traps" %
-          (count, first, first + count - 1, sum(r[2] for r in results), sum(r[3] for r in results)))
+    print("%d random programs (seeds %d to %d), three runs each: %d instructions, %d traps, %d interrupts" %
+          (count, first, first + count - 1, sum(r[2] for r in results), sum(r[3] for r in results),
+           sum(r[5] for r in results)))
     early = sum(r[4] for r in results)
     if early:
         print("  %d runs were compared only up to a value the specification leaves open" % early)

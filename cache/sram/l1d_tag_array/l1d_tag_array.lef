@@ -7,83 +7,139 @@ UNITS
 END UNITS
 MACRO l1d_tag_array
    CLASS BLOCK ;
-   SIZE 704.8 BY 582.0 ;
+   SIZE 922.0 BY 582.0 ;
    SYMMETRY X Y R90 ;
    PIN din0[0]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  167.0 0.0 168.2 1.2 ;
+         RECT  186.0 0.0 187.2 1.2 ;
       END
    END din0[0]
    PIN din0[1]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  188.8 0.0 190.0 1.2 ;
+         RECT  207.8 0.0 209.0 1.2 ;
       END
    END din0[1]
    PIN din0[2]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  210.6 0.0 211.8 1.2 ;
+         RECT  229.6 0.0 230.8 1.2 ;
       END
    END din0[2]
    PIN din0[3]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  232.4 0.0 233.6 1.2 ;
+         RECT  251.4 0.0 252.6 1.2 ;
       END
    END din0[3]
    PIN din0[4]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  254.2 0.0 255.4 1.2 ;
+         RECT  273.2 0.0 274.4 1.2 ;
       END
    END din0[4]
    PIN din0[5]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  276.0 0.0 277.2 1.2 ;
+         RECT  295.0 0.0 296.2 1.2 ;
       END
    END din0[5]
    PIN din0[6]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  297.8 0.0 299.0 1.2 ;
+         RECT  316.8 0.0 318.0 1.2 ;
       END
    END din0[6]
    PIN din0[7]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  319.6 0.0 320.8 1.2 ;
+         RECT  338.6 0.0 339.8 1.2 ;
       END
    END din0[7]
    PIN din0[8]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  341.4 0.0 342.6 1.2 ;
+         RECT  360.4 0.0 361.6 1.2 ;
       END
    END din0[8]
    PIN din0[9]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  363.2 0.0 364.4 1.2 ;
+         RECT  382.2 0.0 383.4 1.2 ;
       END
    END din0[9]
+   PIN din0[10]
+      DIRECTION INPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  404.0 0.0 405.2 1.2 ;
+      END
+   END din0[10]
+   PIN din0[11]
+      DIRECTION INPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  425.8 0.0 427.0 1.2 ;
+      END
+   END din0[11]
+   PIN din0[12]
+      DIRECTION INPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  447.6 0.0 448.8 1.2 ;
+      END
+   END din0[12]
+   PIN din0[13]
+      DIRECTION INPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  469.4 0.0 470.6 1.2 ;
+      END
+   END din0[13]
+   PIN din0[14]
+      DIRECTION INPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  491.2 0.0 492.4 1.2 ;
+      END
+   END din0[14]
+   PIN din0[15]
+      DIRECTION INPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  513.0 0.0 514.2 1.2 ;
+      END
+   END din0[15]
+   PIN din0[16]
+      DIRECTION INPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  534.8 0.0 536.0 1.2 ;
+      END
+   END din0[16]
+   PIN din0[17]
+      DIRECTION INPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  556.6 0.0 557.8 1.2 ;
+      END
+   END din0[17]
    PIN addr0[0]
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  145.2 0.0 146.4 1.2 ;
+         RECT  164.2 0.0 165.4 1.2 ;
       END
    END addr0[0]
    PIN addr0[1]
@@ -118,35 +174,35 @@ MACRO l1d_tag_array
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  536.6 580.8 537.8 582.0 ;
+         RECT  734.8 580.8 736.0 582.0 ;
       END
    END addr1[0]
    PIN addr1[1]
       DIRECTION INPUT ;
       PORT
          LAYER metal3 ;
-         RECT  703.6 185.8 704.8 187.0 ;
+         RECT  920.8 185.8 922.0 187.0 ;
       END
    END addr1[1]
    PIN addr1[2]
       DIRECTION INPUT ;
       PORT
          LAYER metal3 ;
-         RECT  703.6 163.8 704.8 165.0 ;
+         RECT  920.8 163.8 922.0 165.0 ;
       END
    END addr1[2]
    PIN addr1[3]
       DIRECTION INPUT ;
       PORT
          LAYER metal3 ;
-         RECT  703.6 145.8 704.8 147.0 ;
+         RECT  920.8 145.8 922.0 147.0 ;
       END
    END addr1[3]
    PIN addr1[4]
       DIRECTION INPUT ;
       PORT
          LAYER metal3 ;
-         RECT  703.6 123.8 704.8 125.0 ;
+         RECT  920.8 123.8 922.0 125.0 ;
       END
    END addr1[4]
    PIN csb0
@@ -160,7 +216,7 @@ MACRO l1d_tag_array
       DIRECTION INPUT ;
       PORT
          LAYER metal3 ;
-         RECT  703.6 545.4 704.8 546.6 ;
+         RECT  920.8 545.4 922.0 546.6 ;
       END
    END csb1
    PIN clk0
@@ -174,92 +230,148 @@ MACRO l1d_tag_array
       DIRECTION INPUT ;
       PORT
          LAYER metal4 ;
-         RECT  622.2 580.8 623.4 582.0 ;
+         RECT  839.4 580.8 840.6 582.0 ;
       END
    END clk1
    PIN dout1[0]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  243.9 580.8 245.1 582.0 ;
+         RECT  266.1 580.8 267.3 582.0 ;
       END
    END dout1[0]
    PIN dout1[1]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  265.5 580.8 266.7 582.0 ;
+         RECT  287.7 580.8 288.9 582.0 ;
       END
    END dout1[1]
    PIN dout1[2]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  287.1 580.8 288.3 582.0 ;
+         RECT  309.3 580.8 310.5 582.0 ;
       END
    END dout1[2]
    PIN dout1[3]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  308.7 580.8 309.9 582.0 ;
+         RECT  330.9 580.8 332.1 582.0 ;
       END
    END dout1[3]
    PIN dout1[4]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  330.3 580.8 331.5 582.0 ;
+         RECT  352.5 580.8 353.7 582.0 ;
       END
    END dout1[4]
    PIN dout1[5]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  351.9 580.8 353.1 582.0 ;
+         RECT  374.1 580.8 375.3 582.0 ;
       END
    END dout1[5]
    PIN dout1[6]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  373.5 580.8 374.7 582.0 ;
+         RECT  395.7 580.8 396.9 582.0 ;
       END
    END dout1[6]
    PIN dout1[7]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  395.1 580.8 396.3 582.0 ;
+         RECT  417.3 580.8 418.5 582.0 ;
       END
    END dout1[7]
    PIN dout1[8]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  416.7 580.8 417.9 582.0 ;
+         RECT  438.9 580.8 440.1 582.0 ;
       END
    END dout1[8]
    PIN dout1[9]
       DIRECTION OUTPUT ;
       PORT
          LAYER metal4 ;
-         RECT  438.3 580.8 439.5 582.0 ;
+         RECT  460.5 580.8 461.7 582.0 ;
       END
    END dout1[9]
+   PIN dout1[10]
+      DIRECTION OUTPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  482.1 580.8 483.3 582.0 ;
+      END
+   END dout1[10]
+   PIN dout1[11]
+      DIRECTION OUTPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  503.7 580.8 504.9 582.0 ;
+      END
+   END dout1[11]
+   PIN dout1[12]
+      DIRECTION OUTPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  525.3 580.8 526.5 582.0 ;
+      END
+   END dout1[12]
+   PIN dout1[13]
+      DIRECTION OUTPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  546.9 580.8 548.1 582.0 ;
+      END
+   END dout1[13]
+   PIN dout1[14]
+      DIRECTION OUTPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  568.5 580.8 569.7 582.0 ;
+      END
+   END dout1[14]
+   PIN dout1[15]
+      DIRECTION OUTPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  590.1 580.8 591.3 582.0 ;
+      END
+   END dout1[15]
+   PIN dout1[16]
+      DIRECTION OUTPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  611.7 580.8 612.9 582.0 ;
+      END
+   END dout1[16]
+   PIN dout1[17]
+      DIRECTION OUTPUT ;
+      PORT
+         LAYER metal4 ;
+         RECT  633.3 580.8 634.5 582.0 ;
+      END
+   END dout1[17]
    PIN vdd
       DIRECTION INOUT ;
       USE POWER ; 
       SHAPE ABUTMENT ; 
       PORT
          LAYER metal4 ;
-         RECT  698.8 0.0 704.8 582.0 ;
+         RECT  916.0 0.0 922.0 582.0 ;
+         LAYER metal3 ;
+         RECT  0.0 576.0 922.0 582.0 ;
          LAYER metal4 ;
          RECT  0.0 0.0 6.0 582.0 ;
          LAYER metal3 ;
-         RECT  0.0 576.0 704.8 582.0 ;
-         LAYER metal3 ;
-         RECT  0.0 0.0 704.8 6.0 ;
+         RECT  0.0 0.0 922.0 6.0 ;
       END
    END vdd
    PIN gnd
@@ -267,102 +379,118 @@ MACRO l1d_tag_array
       USE GROUND ; 
       SHAPE ABUTMENT ; 
       PORT
-         LAYER metal4 ;
-         RECT  686.8 12.0 692.8 570.0 ;
          LAYER metal3 ;
-         RECT  12.0 12.0 692.8 18.0 ;
+         RECT  12.0 12.0 910.0 18.0 ;
+         LAYER metal3 ;
+         RECT  12.0 564.0 910.0 570.0 ;
+         LAYER metal4 ;
+         RECT  904.0 12.0 910.0 570.0 ;
          LAYER metal4 ;
          RECT  12.0 12.0 18.0 570.0 ;
-         LAYER metal3 ;
-         RECT  12.0 564.0 692.8 570.0 ;
       END
    END gnd
    OBS
    LAYER  metal1 ;
-      RECT  1.4 1.4 703.4 580.6 ;
+      RECT  1.4 1.4 920.6 580.6 ;
    LAYER  metal2 ;
-      RECT  1.4 1.4 703.4 580.6 ;
+      RECT  1.4 1.4 920.6 580.6 ;
    LAYER  metal3 ;
-      RECT  2.4 334.6 703.4 338.2 ;
+      RECT  2.4 334.6 920.6 338.2 ;
       RECT  1.4 338.2 2.4 356.6 ;
       RECT  1.4 360.2 2.4 374.6 ;
       RECT  1.4 378.2 2.4 396.6 ;
-      RECT  2.4 184.6 702.4 188.2 ;
-      RECT  2.4 188.2 702.4 334.6 ;
-      RECT  702.4 188.2 703.4 334.6 ;
-      RECT  702.4 166.2 703.4 184.6 ;
-      RECT  702.4 148.2 703.4 162.6 ;
-      RECT  702.4 126.2 703.4 144.6 ;
+      RECT  2.4 184.6 919.6 188.2 ;
+      RECT  2.4 188.2 919.6 334.6 ;
+      RECT  919.6 188.2 920.6 334.6 ;
+      RECT  919.6 166.2 920.6 184.6 ;
+      RECT  919.6 148.2 920.6 162.6 ;
+      RECT  919.6 126.2 920.6 144.6 ;
       RECT  1.4 37.8 2.4 334.6 ;
-      RECT  2.4 338.2 702.4 544.2 ;
-      RECT  2.4 544.2 702.4 547.8 ;
-      RECT  702.4 338.2 703.4 544.2 ;
+      RECT  2.4 338.2 919.6 544.2 ;
+      RECT  2.4 544.2 919.6 547.8 ;
+      RECT  919.6 338.2 920.6 544.2 ;
       RECT  1.4 400.2 2.4 574.8 ;
-      RECT  702.4 547.8 703.4 574.8 ;
-      RECT  702.4 7.2 703.4 122.6 ;
+      RECT  919.6 547.8 920.6 574.8 ;
+      RECT  919.6 7.2 920.6 122.6 ;
       RECT  1.4 7.2 2.4 34.2 ;
       RECT  2.4 7.2 10.8 10.8 ;
       RECT  2.4 10.8 10.8 19.2 ;
       RECT  2.4 19.2 10.8 184.6 ;
-      RECT  10.8 7.2 694.0 10.8 ;
-      RECT  10.8 19.2 694.0 184.6 ;
-      RECT  694.0 7.2 702.4 10.8 ;
-      RECT  694.0 10.8 702.4 19.2 ;
-      RECT  694.0 19.2 702.4 184.6 ;
+      RECT  10.8 7.2 911.2 10.8 ;
+      RECT  10.8 19.2 911.2 184.6 ;
+      RECT  911.2 7.2 919.6 10.8 ;
+      RECT  911.2 10.8 919.6 19.2 ;
+      RECT  911.2 19.2 919.6 184.6 ;
       RECT  2.4 547.8 10.8 562.8 ;
       RECT  2.4 562.8 10.8 571.2 ;
       RECT  2.4 571.2 10.8 574.8 ;
-      RECT  10.8 547.8 694.0 562.8 ;
-      RECT  10.8 571.2 694.0 574.8 ;
-      RECT  694.0 547.8 702.4 562.8 ;
-      RECT  694.0 562.8 702.4 571.2 ;
-      RECT  694.0 571.2 702.4 574.8 ;
+      RECT  10.8 547.8 911.2 562.8 ;
+      RECT  10.8 571.2 911.2 574.8 ;
+      RECT  911.2 547.8 919.6 562.8 ;
+      RECT  911.2 562.8 919.6 571.2 ;
+      RECT  911.2 571.2 919.6 574.8 ;
    LAYER  metal4 ;
-      RECT  164.6 3.6 170.6 580.6 ;
-      RECT  170.6 1.4 186.4 3.6 ;
-      RECT  192.4 1.4 208.2 3.6 ;
-      RECT  214.2 1.4 230.0 3.6 ;
-      RECT  236.0 1.4 251.8 3.6 ;
-      RECT  257.8 1.4 273.6 3.6 ;
-      RECT  279.6 1.4 295.4 3.6 ;
-      RECT  301.4 1.4 317.2 3.6 ;
-      RECT  323.2 1.4 339.0 3.6 ;
-      RECT  345.0 1.4 360.8 3.6 ;
-      RECT  148.8 1.4 164.6 3.6 ;
-      RECT  170.6 3.6 534.2 578.4 ;
-      RECT  534.2 3.6 540.2 578.4 ;
-      RECT  85.0 1.4 142.8 3.6 ;
-      RECT  540.2 578.4 619.8 580.6 ;
-      RECT  170.6 578.4 241.5 580.6 ;
-      RECT  247.5 578.4 263.1 580.6 ;
-      RECT  269.1 578.4 284.7 580.6 ;
-      RECT  290.7 578.4 306.3 580.6 ;
-      RECT  312.3 578.4 327.9 580.6 ;
-      RECT  333.9 578.4 349.5 580.6 ;
-      RECT  355.5 578.4 371.1 580.6 ;
-      RECT  377.1 578.4 392.7 580.6 ;
-      RECT  398.7 578.4 414.3 580.6 ;
-      RECT  420.3 578.4 435.9 580.6 ;
-      RECT  441.9 578.4 534.2 580.6 ;
-      RECT  366.8 1.4 696.4 3.6 ;
-      RECT  625.8 578.4 696.4 580.6 ;
+      RECT  183.6 3.6 189.6 580.6 ;
+      RECT  189.6 1.4 205.4 3.6 ;
+      RECT  211.4 1.4 227.2 3.6 ;
+      RECT  233.2 1.4 249.0 3.6 ;
+      RECT  255.0 1.4 270.8 3.6 ;
+      RECT  276.8 1.4 292.6 3.6 ;
+      RECT  298.6 1.4 314.4 3.6 ;
+      RECT  320.4 1.4 336.2 3.6 ;
+      RECT  342.2 1.4 358.0 3.6 ;
+      RECT  364.0 1.4 379.8 3.6 ;
+      RECT  385.8 1.4 401.6 3.6 ;
+      RECT  407.6 1.4 423.4 3.6 ;
+      RECT  429.4 1.4 445.2 3.6 ;
+      RECT  451.2 1.4 467.0 3.6 ;
+      RECT  473.0 1.4 488.8 3.6 ;
+      RECT  494.8 1.4 510.6 3.6 ;
+      RECT  516.6 1.4 532.4 3.6 ;
+      RECT  538.4 1.4 554.2 3.6 ;
+      RECT  167.8 1.4 183.6 3.6 ;
+      RECT  189.6 3.6 732.4 578.4 ;
+      RECT  732.4 3.6 738.4 578.4 ;
+      RECT  85.0 1.4 161.8 3.6 ;
+      RECT  738.4 578.4 837.0 580.6 ;
+      RECT  189.6 578.4 263.7 580.6 ;
+      RECT  269.7 578.4 285.3 580.6 ;
+      RECT  291.3 578.4 306.9 580.6 ;
+      RECT  312.9 578.4 328.5 580.6 ;
+      RECT  334.5 578.4 350.1 580.6 ;
+      RECT  356.1 578.4 371.7 580.6 ;
+      RECT  377.7 578.4 393.3 580.6 ;
+      RECT  399.3 578.4 414.9 580.6 ;
+      RECT  420.9 578.4 436.5 580.6 ;
+      RECT  442.5 578.4 458.1 580.6 ;
+      RECT  464.1 578.4 479.7 580.6 ;
+      RECT  485.7 578.4 501.3 580.6 ;
+      RECT  507.3 578.4 522.9 580.6 ;
+      RECT  528.9 578.4 544.5 580.6 ;
+      RECT  550.5 578.4 566.1 580.6 ;
+      RECT  572.1 578.4 587.7 580.6 ;
+      RECT  593.7 578.4 609.3 580.6 ;
+      RECT  615.3 578.4 630.9 580.6 ;
+      RECT  636.9 578.4 732.4 580.6 ;
+      RECT  560.2 1.4 913.6 3.6 ;
+      RECT  843.0 578.4 913.6 580.6 ;
       RECT  8.4 1.4 79.0 3.6 ;
-      RECT  540.2 3.6 684.4 9.6 ;
-      RECT  540.2 9.6 684.4 572.4 ;
-      RECT  540.2 572.4 684.4 578.4 ;
-      RECT  684.4 3.6 695.2 9.6 ;
-      RECT  684.4 572.4 695.2 578.4 ;
-      RECT  695.2 3.6 696.4 9.6 ;
-      RECT  695.2 9.6 696.4 572.4 ;
-      RECT  695.2 572.4 696.4 578.4 ;
+      RECT  738.4 3.6 901.6 9.6 ;
+      RECT  738.4 9.6 901.6 572.4 ;
+      RECT  738.4 572.4 901.6 578.4 ;
+      RECT  901.6 3.6 912.4 9.6 ;
+      RECT  901.6 572.4 912.4 578.4 ;
+      RECT  912.4 3.6 913.6 9.6 ;
+      RECT  912.4 9.6 913.6 572.4 ;
+      RECT  912.4 572.4 913.6 578.4 ;
       RECT  8.4 3.6 9.6 9.6 ;
       RECT  8.4 9.6 9.6 572.4 ;
       RECT  8.4 572.4 9.6 580.6 ;
       RECT  9.6 3.6 20.4 9.6 ;
       RECT  9.6 572.4 20.4 580.6 ;
-      RECT  20.4 3.6 164.6 9.6 ;
-      RECT  20.4 9.6 164.6 572.4 ;
-      RECT  20.4 572.4 164.6 580.6 ;
+      RECT  20.4 3.6 183.6 9.6 ;
+      RECT  20.4 9.6 183.6 572.4 ;
+      RECT  20.4 572.4 183.6 580.6 ;
    END
 END    l1d_tag_array
 END    LIBRARY
