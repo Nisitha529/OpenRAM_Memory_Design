@@ -162,6 +162,10 @@ interrupt fires every few hundred cycles.
 
 **Done when:** Linux without virtual memory reaches a shell.
 
+**Result (2026-12-24):** done. Linux 6.18.7 without an MMU (machine mode, BusyBox in user mode, built with Buildroot in
+`sw/linux/`) boots from the boot ROM on the dedicated Verilator program and answers at the shell after about 380 million
+cycles (`sim/run.sh linux`). This completes milestone 4.
+
 ### Step 5: supervisor mode and virtual memory (milestone 5)
 
 This is the largest step.

@@ -16,6 +16,11 @@ if [ ! -d buildroot-$VERSION ]; then
   curl -LO https://buildroot.org/downloads/buildroot-$VERSION.tar.xz
   tar xf buildroot-$VERSION.tar.xz
 fi
+# Buildroot never marks RISC-V without F as soft-float, so uClibc-ng would be built for an FPU
+# (its fenv code uses frrm, which the assembler refuses): buildroot-uclibc-no-fpu.patch fixes that
+if ! grep -q UCLIBC_NO_FPU buildroot-$VERSION/package/uclibc/uclibc.mk; then
+  patch -d buildroot-$VERSION -p1 < "$HERE/buildroot-uclibc-no-fpu.patch"
+fi
 sed "s|@HERE@|$HERE|" "$HERE/buildroot.defconfig" > "$TOP/rv32soc_defconfig"
 make -C buildroot-$VERSION O="$TOP/output" BR2_DEFCONFIG="$TOP/rv32soc_defconfig" defconfig
 make -C buildroot-$VERSION O="$TOP/output"

@@ -15,6 +15,9 @@
 #                               ROM, memory and console in C++; options as in sim/harness/main.cpp, e.g.
 #                               --load 0x80000000 ../sw/rust_demo_quick.hex --input -  (paths from sim/)
 #                               ACCEL=1: with the real accelerator (slower; an empty one by default)
+#   sim/run.sh linux [Image]    milestone 4: boot Linux (sw/linux/build.sh builds it, default
+#                               /data/buildroot/output/images/Image) on the harness, log in as root,
+#                               run a few commands; passes when the shell answers (about 4 minutes)
 #   sim/run.sh ideal  <prog>    core with perfect memories
 #   sim/run.sh cached <prog>    core + L1I + L1D + L2 + DRAM
 #   sim/run.sh official [name]  official RISC-V tests: all, one suite (rv32ui) or one test (rv32ui/add)
@@ -390,6 +393,22 @@ run_harness_check() {
   fi
 }
 
+# Milestone 4: Linux without virtual memory reaches a shell
+run_linux() {  # [Image]
+  image=${1:-/data/buildroot/output/images/Image}
+  [ -f "$image" ] || { echo "LINUX   : no kernel image at $image (sw/linux/build.sh builds it)"; return 1; }
+  build_harness
+  if ( set -o pipefail
+       $HARNESS --load 0x80000000 "$image" --send-after "login:" 'root\n' --send-after "# " 'uname -a\n' \
+         --send-after "# " 'cat /proc/cpuinfo\n' --send-after "# " 'cat /proc/interrupts\n' \
+         --send-after "# " 'echo M4 $((6*7))\n' --stop-on "M4 42" --max-cycles 3000000000 \
+         2>&1 | tee $BUILD/linux.log ); then
+    echo "LINUX   : PASS (the shell answered)"
+  else
+    echo "LINUX   : FAIL"; return 1
+  fi
+}
+
 run_uart() {
   iverilog -g2005 -o $BUILD/tb_uart.vvp tb_uart.v $ROOT/rtl/soc/uart16550.v
   (cd $BUILD && vvp -n tb_uart.vvp) | tee $BUILD/uart.log
@@ -479,6 +498,7 @@ case "$1" in
   rust)    run_rust "${2:-}" ;;
   harness) shift; build_harness; $HARNESS "$@" ;;
   harness-check) run_harness_check ;;
+  linux)   run_linux "${2:-}" ;;
   plic)    run_plic ;;
   params)  run_params ;;
   official) shift; run_official "$@" ;;

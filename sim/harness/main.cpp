@@ -9,6 +9,9 @@
 //     --max-cycles N     stop after N clock cycles (default: no limit)
 //     --stop-on TEXT     stop, as a pass, once the console has printed TEXT (for software that
 //                        never writes tohost, such as Linux)
+//     --send-after PROMPT TEXT   once the console has printed PROMPT, type TEXT ("\n" = Enter).
+//                        May be repeated: the pairs are used in order, each prompt counted from
+//                        the previous one, e.g. --send-after "login:" "root\n" --send-after "# " "ls\n"
 //     --quiet            no statistics at the end
 //
 // The SoC starts in its boot ROM at 0x1000, which jumps to 0x8000_0000 with a0 = hart ID and
@@ -71,6 +74,9 @@ int main(int argc, char** argv) {
   uint64_t max_cycles = 0;
   bool quiet = false, from_terminal = false;
   std::string stop_on, recent;              // the console's last characters, to look for stop_on
+  std::vector<std::pair<std::string, std::string>> sends;   // --send-after
+  size_t next_send = 0;
+  std::string since_send;                    // console output since the last send
   std::deque<uint8_t> typed;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -89,6 +95,13 @@ int main(int argc, char** argv) {
       }
     } else if (a == "--max-cycles" && i + 1 < argc) {
       max_cycles = strtoull(argv[++i], nullptr, 0);
+    } else if (a == "--send-after" && i + 2 < argc) {
+      std::string text, raw = argv[i + 2];
+      for (size_t k = 0; k < raw.size(); k++)
+        if (raw[k] == '\\' && k + 1 < raw.size() && raw[k + 1] == 'n') { text += '\n'; k++; }
+        else text += raw[k];
+      sends.push_back({argv[i + 1], text});
+      i += 2;
     } else if (a == "--stop-on" && i + 1 < argc) {
       stop_on = argv[++i];
     } else if (a == "--quiet") {
@@ -138,6 +151,16 @@ int main(int argc, char** argv) {
     if (!top->rst && top->uart_pop) {
       putchar(top->uart_byte);
       if (top->uart_byte == '\n') fflush(stdout);
+      if (next_send < sends.size()) {
+        since_send += (char)top->uart_byte;
+        if (since_send.find(sends[next_send].first) != std::string::npos) {
+          for (char c : sends[next_send].second) typed.push_back((uint8_t)c);
+          since_send.clear();
+          next_send++;
+        } else if (since_send.size() > 4096) {
+          since_send.erase(0, since_send.size() - 1024);
+        }
+      }
       if (!stop_on.empty()) {
         recent += (char)top->uart_byte;
         if (recent.size() > 4 * stop_on.size() + 64) recent.erase(0, recent.size() - 2 * stop_on.size());

@@ -26,3 +26,5 @@ BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="@HERE@/linux-nommu.config"
 BR2_TARGET_ROOTFS_CPIO=y
 BR2_TARGET_ROOTFS_INITRAMFS=y
 # BR2_TARGET_ROOTFS_TAR is not set
+# no network in the kernel: leave out the scripts that would start it
+# BR2_PACKAGE_IFUPDOWN_SCRIPTS is not set

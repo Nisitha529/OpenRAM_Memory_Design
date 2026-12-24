@@ -1,0 +1,18 @@
+--- a/package/uclibc/uclibc.mk
++++ b/package/uclibc/uclibc.mk
+@@ -276,7 +276,15 @@
+ # soft-float
+ #
+ 
++# RISC-V without the F extension has no FPU either (BR2_SOFT_FLOAT is never set for RISC-V)
++ifeq ($(BR2_riscv):$(BR2_RISCV_ISA_RVF),y:)
++UCLIBC_NO_FPU = y
++endif
+ ifeq ($(BR2_SOFT_FLOAT),y)
++UCLIBC_NO_FPU = y
++endif
++
++ifeq ($(UCLIBC_NO_FPU),y)
+ define UCLIBC_FLOAT_CONFIG
+ 	$(call KCONFIG_DISABLE_OPT,UCLIBC_HAS_FPU)
+ 	$(call KCONFIG_ENABLE_OPT,UCLIBC_HAS_FLOATS)

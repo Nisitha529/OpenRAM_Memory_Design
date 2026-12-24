@@ -175,6 +175,9 @@ for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
 #    unit tests of the serial port and the interrupt controller:  sim/run.sh uart / plic
 #    the dedicated Verilator program (boots from the ROM, memory and console in C++):
 #      sim/run.sh harness --load 0x80000000 ../sw/rust_demo_quick.hex --input -
+#    Linux (milestone 4): sw/linux/build.sh once (about an hour), then sim/run.sh linux
+#      (boots, logs in, runs commands: about 4 minutes), or interactively:
+#      sim/run.sh harness --load 0x80000000 /data/buildroot/output/images/Image --input -
 #    everything in Verilator:  SIM=verilator sim/run.sh all
 ```
 
@@ -184,7 +187,9 @@ the UART sends goes to the terminal, and what you type (`--input -`, or a file) 
 rate. A store to `tohost` ends the run. It has an empty stand-in for the accelerator (`sim/harness/accel_stub.v`),
 because the real one's 64 multipliers are evaluated in every cycle: about 1.95 million cycles per second, against 1.1
 million with the real accelerator (`ACCEL=1 sim/run.sh harness ...`, needed from milestone 8 on). Verilator's
-multithreaded mode is slower for a design this small. `sim/run.sh all` boots the quick Rust program on it.
+multithreaded mode is slower for a design this small. `sim/run.sh all` boots the quick Rust program on it, and
+`sim/run.sh linux` boots Linux to a shell (milestone 4; `sw/linux/` builds the kernel with Buildroot). It also takes
+`--send-after PROMPT TEXT` (type TEXT once the console shows PROMPT) and `--stop-on TEXT`.
 
 **Two simulators, one testbench.** `SIM=icarus` or `SIM=verilator` picks one for `ideal`,
 `cached` and `all`. Both run `sim/tb_soc.v` and give the same output and cycle counts on
@@ -235,6 +240,7 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `test_boot` (a core that starts in the boot ROM: `a0` and `a1` handed over, a valid device tree that names the UART and the memory, the ROM's instructions counted, the ROM read-only) | PASS, 28451 cycles | PASS, 28596 cycles |
 | `test_params` (a core with `RESET_PC` 0x8000_0100, `MTVEC_RESET` 0x8000_0200, `HART_ID` 3 and neither M nor A extension: start address, first trap without writing `mtvec`, `misa`, the missing instructions are illegal) | PASS, 446 cycles | PASS, 767 cycles |
 | `sw/rust/`, quick (the bare-metal Rust program, milestone 3: prints over the UART, receives a typed line by interrupt, tests 1 MB of RAM) | PASS, 12,130,386 cycles | PASS, 13,487,843 cycles |
+| Linux 6.18.7 without virtual memory (`sim/run.sh linux`, milestone 4: the kernel in machine mode, BusyBox in user mode, from the boot ROM on the dedicated Verilator program; logs in as root, runs `uname -a`, reads `/proc/cpuinfo` and `/proc/interrupts`, computes `$((6*7))`) | – | PASS: the shell answers after about 380 million cycles (under 4 minutes); 9,016 timer interrupts from the CLINT and 128 UART interrupts through the PLIC on the way |
 | `sw/rust/`, full (`sim/run.sh rust full`: the same, with the RAM test from `0x8004_0000` to the end of RAM, 63.75 MB, written and read back twice, the second time inverted) | – | PASS, 888,536,417 cycles (about 12 minutes in Verilator), 0 errors |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):

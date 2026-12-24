@@ -149,7 +149,7 @@ patch for Rust on 32-bit RISC-V is written, but no kernel has been built with it
 |---|---|---|---|
 | 1 | The patched 32-bit kernel with Rust, in QEMU | 7 | Nothing from the hardware. QEMU must be installed. |
 | 2 | A bare-metal Rust program: console, typed input, RAM test | 3 | **Done** (2026-12-23): `sim/run.sh rust full` |
-| 3 | Linux without virtual memory | 4 | User mode, device tree |
+| 3 | Linux without virtual memory | 4 | **Done** (2026-12-24): `sw/linux/` (Buildroot, Linux 6.18.7, BusyBox), `sim/run.sh linux` reaches a shell |
 | 4 | OpenSBI, full Linux and BusyBox | 6 | Virtual memory |
 | 5 | The Rust driver, copying data and polling | 8 | Steps 1 and 4 |
 | 6 | The Rust driver with interrupts and DMA | 9 | Coherent DMA, accelerator interrupt |
@@ -224,16 +224,14 @@ map (RAM at `0x8000_0000`, the UART and the PLIC), so the chip must be built fro
 
 ## 5. Start here
 
-Milestones 1, 2 and 3 are finished, and the hardware of milestone 4 is built (2026-12-23): user mode, the boot ROM with
-the device tree, and the dedicated Verilator program. These three jobs do not depend on each other:
+Milestones 1 to 4 are finished (2026-12-24): Linux without virtual memory boots on the SoC to a shell. These three jobs
+do not depend on each other:
 
-1. **Software for milestone 4:** Linux without virtual memory. Mainline Linux allows 32-bit RISC-V without an MMU
-   (since 2023), running in machine mode without OpenSBI and its programs in user mode, and Buildroot has a
-   configuration for it (`qemu_riscv32_nommu_virt`). Our SoC has QEMU's address map and a boot ROM like QEMU's, so that
-   configuration is the starting point, rebuilt for RV32IMA without compressed instructions. It needs Buildroot to
-   download and build a toolchain, the kernel and BusyBox (a few hundred MB, about an hour).
-2. **Software:** build the patched kernel in QEMU (milestone 7). It carries the biggest unknown, so learn early whether
-   it works.
+1. **Hardware:** milestone 5. Supervisor mode with trap delegation (core step 5), Sv32 address translation in front of
+   the caches with a page-table walker that reads through the L2 (memory step 4), until `rv32si` and the
+   virtual-memory versions of `rv32ui`, `rv32um` and `rv32ua` pass.
+2. **Software:** the patched kernel with Rust (milestone 7). The kernel build of `sw/linux/` is the base; it can run on
+   the dedicated Verilator program instead of QEMU, which is not installed.
 3. **Chip:** tag the last version before milestone 3 and start the OpenLane run one night.
 
 ---
