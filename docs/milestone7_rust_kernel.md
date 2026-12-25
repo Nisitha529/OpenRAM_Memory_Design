@@ -1,8 +1,11 @@
-# Milestone 7: Rust in the Kernel (plan)
+# Milestone 7: Rust in the Kernel
 
 **Written:** 2026-12-25
 **Part of:** [ROADMAP.md](ROADMAP.md), software step 1
 **Finished when:** a patched 32-bit kernel with `CONFIG_RUST=y` boots and loads a Rust sample module.
+
+**Status (2026-12-25): finished.** The kernel with Rust boots on the SoC and loads both Rust sample modules (sections
+5 and 6). The kernel is 6.18.7, not 7.3, and it runs on the SoC rather than in QEMU (section 2).
 
 ---
 
@@ -49,3 +52,44 @@ same panicking stubs as 32-bit PowerPC.
 The downloads are a few hundred megabytes (LLVM about 150 MB packed, the kernel source about 140 MB), and building
 bindgen and the kernel takes an hour or so of all cores. Per the standing rule, that runs at night or with your
 go-ahead.
+
+---
+
+## 5. What was built
+
+| Item | What it is |
+|---|---|
+| Tools | LLVM 21.1.8 from kernel.org in `/data/rust-kernel/llvm` (its SHA-256 checked against kernel.org's list), Rust 1.91.1 with `rust-src` through rustup (the default toolchain, 1.100.1, stays), bindgen 0.72.1 in `/data/rust-kernel/cargo`. `make rustavailable` accepts them |
+| Kernel | Linux 6.18.7 (Buildroot's download) with `sw/linux/rust-rv32-6.18.patch`, built with `LLVM=1`: the milestone-6 configuration plus modules, `CONFIG_RUST=y` and the samples `rust_minimal` and `rust_print` as modules, in `/data/rust-kernel/build` |
+| RAM disk | Buildroot's BusyBox RAM disk of milestone 6, with a second small cpio archive holding the two `.ko` files in `/lib/modules` appended (Linux unpacks archives laid one after another) |
+| Script | `sw/linux/build_rust.sh` does all of it again (and skips what exists) |
+| Run | `sim/run.sh linux-rust`: OpenSBI of milestone 6, this kernel; logs in, `insmod` both samples, `lsmod`, `rmmod rust_minimal`, and passes when the sample's init and exit messages appear |
+
+Neither the Rust code nor the kernel contains a compressed instruction (checked in the objects); the core has none.
+
+**Two problems the appendix D patch did not cover**
+
+| Problem | Where it showed | Fix (now in the patch) |
+|---|---|---|
+| The kernel crate's debugfs code uses 64-bit atomics (`AtomicI64`, `AtomicU64`), which a 32-bit RISC-V target does not have | The kernel did not compile | Those two are compiled only where the target has 64-bit atomics |
+| rustc's riscv32 targets default to the small code model, which addresses data with absolute `lui` instructions. The 32-bit kernel is built "medlow", and its module loader refuses absolute addresses in modules; C modules are therefore built with `-mcmodel=medany`, but Rust modules were not | The kernel booted, but `insmod` failed: "can not be addressed by the 32-bit offset from PC" | Rust modules get `-Ccode-model=medium`; the modules now hold only PC-relative addresses |
+
+---
+
+## 6. Results
+
+`sim/run.sh linux-rust` on the dedicated Verilator program: OpenSBI, then `Linux rv32soc 6.18.7-rust ... riscv32`.
+
+| Step | What the console showed |
+|---|---|
+| `insmod /lib/modules/rust_minimal.ko` | `Rust minimal sample (init)`, `Am I built-in? false` |
+| `insmod /lib/modules/rust_print.ko` | Every log level with and without arguments, `dbg!` with file and line, and `Arc<dyn Display> says 42` / `says hello, world` (trait objects and reference counting work) |
+| `lsmod` | `rust_print` and `rust_minimal`, 12 KB each |
+| `rmmod rust_minimal` | `My numbers are [72, 108, 200]` (a Rust `KVec` built at init), `Rust minimal sample (exit)` |
+
+The whole run takes 817 million cycles (about 12 minutes); no warning, oops or fault in the log. The hardware did not
+change for this milestone: the core of milestone 6 runs code from two compilers now, GCC (OpenSBI, BusyBox) and LLVM
+(the kernel, its Rust code).
+
+**Next:** milestone 8, the Rust driver for the accelerator, polling. Its register logic already works bare-metal
+(`sw/rust/`); it becomes a platform driver with a `/dev` node, built the same way as these samples.

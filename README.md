@@ -189,7 +189,8 @@ because the real one's 64 multipliers are evaluated in every cycle: about 1.24 m
 TLBs came in (1.95 million before), against 1.1 million with the real accelerator before them (`ACCEL=1 sim/run.sh harness ...`, needed from milestone 8 on). Verilator's
 multithreaded mode is slower for a design this small. `sim/run.sh all` boots the quick Rust program on it, and
 `sim/run.sh linux` boots Linux to a shell (milestone 4; `sw/linux/` builds the kernel with Buildroot), and
-`sim/run.sh linux-mmu [n]` boots OpenSBI and Linux with virtual memory n times (milestone 6). It also takes
+`sim/run.sh linux-mmu [n]` boots OpenSBI and Linux with virtual memory n times (milestone 6). `sim/run.sh linux-rust`
+boots the kernel with Rust and loads the Rust sample modules (milestone 7). It also takes
 `--send-after PROMPT TEXT` (type TEXT once the console shows PROMPT), `--stop-on TEXT`, `--latency N` (memory
 cycles per line, so that repeated boots take different paths), and for finding where software spends its time
 `--sample N` (the PC and mode every N cycles) and `--traps C` (every trap after cycle C). At the end it reports how
@@ -248,6 +249,7 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `sw/rust/`, quick (the bare-metal Rust program, milestone 3: prints over the UART, receives a typed line by interrupt, tests 1 MB of RAM) | PASS, 12,130,386 cycles | PASS, 13,487,843 cycles |
 | Linux 6.18.7 without virtual memory (`sim/run.sh linux`, milestone 4: the kernel in machine mode, BusyBox in user mode, from the boot ROM on the dedicated Verilator program; logs in as root, runs `uname -a`, reads `/proc/cpuinfo` and `/proc/interrupts`, computes `$((6*7))`) | – | PASS: the shell answers after about 380 million cycles (under 4 minutes); 9,016 timer interrupts from the CLINT and 128 UART interrupts through the PLIC on the way |
 | OpenSBI 1.6 and Linux 6.18.7 with virtual memory (`sim/run.sh linux-mmu 10`, milestone 6: OpenSBI in machine mode, the kernel in supervisor mode with Sv32, BusyBox in user mode; logs in, runs `uname -a`, reads `/proc/cpuinfo` and `/proc/interrupts`, computes `$((6*7))`; ten boots, each with its own random memory timing) | – | PASS, 10 of 10: 876 to 880 million cycles each (about 12 minutes); about 20,600 timer interrupts through OpenSBI and 152 UART interrupts through the PLIC's supervisor context per boot |
+| Linux 6.18.7 with Rust (`sim/run.sh linux-rust`, milestone 7: built with LLVM and `sw/linux/rust-rv32-6.18.patch` by `sw/linux/build_rust.sh`; `insmod` of the Rust samples `rust_minimal` and `rust_print`, `lsmod`, `rmmod`) | – | PASS: both modules load and print (log levels, `dbg!`, `Arc<dyn Display>`), and `rust_minimal`'s exit code runs on `rmmod`; 817 million cycles |
 | `sw/rust/`, full (`sim/run.sh rust full`: the same, with the RAM test from `0x8004_0000` to the end of RAM, 63.75 MB, written and read back twice, the second time inverted) | – | PASS, 888,536,417 cycles (about 12 minutes in Verilator), 0 errors |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):

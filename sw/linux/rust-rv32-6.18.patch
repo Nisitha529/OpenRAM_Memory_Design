@@ -1,11 +1,16 @@
 Rust in the kernel on RV32 (milestone 7): the patch of the requirements document (appendix D,
-written against Linux 7.3), adapted to Linux 6.18.7, the kernel of milestones 4 and 6. Apply it
-from the kernel folder with patch -p1.
+written against Linux 7.3), adapted to Linux 6.18.7, the kernel of milestones 4 and 6, with two
+fixes that building and booting it showed. Apply it from the kernel folder with patch -p1.
   - arch/riscv/Kconfig: Rust is allowed on 32-bit RISC-V too
   - arch/riscv/Makefile: the Rust target for RV32 (riscv32imac, no red zone), and without
-    compressed instructions also -zca (newer Rust compilers enable compressed code through it)
+    compressed instructions also -zca (newer Rust compilers enable compressed code through it).
+    New: Rust modules get the medium code model, as C modules get -mcmodel=medany. The 32-bit
+    kernel is built "medlow", and its module loader refuses absolute addresses (lui) in modules;
+    rustc's riscv32 targets default to the small model, so insmod failed without this
   - rust/Makefile, rust/compiler_builtins.rs: 64-bit division (__udivdi3, __umoddi3) becomes a
     panicking stub, as for 32-bit ARM; 6.18.7 has no 32-bit PowerPC block to share, unlike 7.3
+  - rust/kernel/debugfs/traits.rs (new): the 64-bit atomics exist only where the target has them;
+    riscv32 has none, and the kernel crate did not compile
 Kernel code must not divide 64-bit numbers with / or % on RV32 (the same rule as for C).
 
 --- a/arch/riscv/Kconfig
@@ -20,7 +25,15 @@ Kernel code must not divide 64-bit numbers with / or % on RV32 (the same rule as
  	depends on !SHADOW_CALL_STACK || RUSTC_VERSION >= 108200
 --- a/arch/riscv/Makefile
 +++ b/arch/riscv/Makefile
-@@ -44,6 +44,9 @@
+@@ -23,6 +23,7 @@
+ 
+ ifeq ($(CONFIG_CMODEL_MEDLOW),y)
+ KBUILD_CFLAGS_MODULE += -mcmodel=medany
++KBUILD_RUSTFLAGS_MODULE += -Ccode-model=medium
+ endif
+ 
+ export BITS
+@@ -44,6 +45,9 @@
  	KBUILD_CFLAGS += -mabi=ilp32
  	KBUILD_AFLAGS += -mabi=ilp32
  	KBUILD_LDFLAGS += -melf32lriscv
@@ -30,7 +43,7 @@ Kernel code must not divide 64-bit numbers with / or % on RV32 (the same rule as
  endif
  
  # LLVM has an issue with target-features and LTO: https://github.com/llvm/llvm-project/issues/59350
-@@ -65,7 +68,7 @@
+@@ -65,7 +69,7 @@
  riscv-march-$(CONFIG_RISCV_ISA_V)	:= $(riscv-march-y)v
  
  ifneq ($(CONFIG_RISCV_ISA_C),y)
@@ -53,6 +66,38 @@ Kernel code must not divide 64-bit numbers with / or % on RV32 (the same rule as
 +
  // NOTE: if you are adding a new intrinsic here, you should also add it to
  // `redirect-intrinsics` in `rust/Makefile`.
+--- a/rust/kernel/debugfs/traits.rs
++++ b/rust/kernel/debugfs/traits.rs
+@@ -9,9 +9,12 @@
+ use core::fmt::{self, Debug, Formatter};
+ use core::str::FromStr;
+ use core::sync::atomic::{
+-    AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicIsize, AtomicU16, AtomicU32, AtomicU64,
+-    AtomicU8, AtomicUsize, Ordering,
++    AtomicI16, AtomicI32, AtomicI8, AtomicIsize, AtomicU16, AtomicU32, AtomicU8, AtomicUsize,
++    Ordering,
+ };
++// 32-bit targets such as riscv32 have no 64-bit atomics
++#[cfg(target_has_atomic = "64")]
++use core::sync::atomic::{AtomicI64, AtomicU64};
+ 
+ /// A trait for types that can be written into a string.
+ ///
+@@ -91,12 +94,12 @@
+ impl_reader_for_atomic!(
+     (AtomicI16, i16),
+     (AtomicI32, i32),
+-    (AtomicI64, i64),
+     (AtomicI8, i8),
+     (AtomicIsize, isize),
+     (AtomicU16, u16),
+     (AtomicU32, u32),
+-    (AtomicU64, u64),
+     (AtomicU8, u8),
+     (AtomicUsize, usize)
+ );
++#[cfg(target_has_atomic = "64")]
++impl_reader_for_atomic!((AtomicI64, i64), (AtomicU64, u64));
 --- a/rust/Makefile
 +++ b/rust/Makefile
 @@ -476,6 +476,10 @@

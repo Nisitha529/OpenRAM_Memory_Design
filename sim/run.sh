@@ -18,6 +18,8 @@
 #   sim/run.sh linux [Image]    milestone 4: boot Linux (sw/linux/build.sh builds it, default
 #                               /data/buildroot/output/images/Image) on the harness, log in as root,
 #                               run a few commands; passes when the shell answers (about 4 minutes)
+#   sim/run.sh linux-rust       milestone 7: boot the kernel with Rust (sw/linux/build_rust.sh builds it), load
+#                               the Rust sample modules with insmod; passes when they have run
 #   sim/run.sh linux-mmu [n]    milestone 6: boot OpenSBI and Linux with virtual memory (sw/linux/build.sh
 #                               mmu builds them into /data/buildroot/output-mmu/images) n times
 #                               (default 1), log in, run a few commands; passes when the shell answers
@@ -478,6 +480,32 @@ run_linux_mmu() {  # [times]
   echo "LINUX   : PASS ($1 boots)"
 }
 
+# Milestone 7: the same boot with the kernel that has Rust (sw/linux/build_rust.sh: Linux 6.18.7 built
+# with LLVM, rust-rv32-6.18.patch, the Rust samples as modules in the RAM disk). It loads both samples,
+# lists them, unloads one, and shows what they printed.
+run_linux_rust() {
+  fw=${LINUX_MMU:-/data/buildroot/output-mmu/images}/fw_jump.bin
+  image=${LINUX_RUST:-/data/rust-kernel/build/arch/riscv/boot/Image}
+  for f in "$fw" "$image"; do
+    [ -f "$f" ] || { echo "LINUX   : no $f (sw/linux/build.sh mmu, sw/linux/build_rust.sh)"; return 1; }
+  done
+  build_harness
+  if ( set -o pipefail
+       $HARNESS --load 0x80000000 "$fw" --load 0x80400000 "$image" \
+         --send-after "login:" 'root\n' --send-after "# " 'uname -a\n' \
+         --send-after "# " 'insmod /lib/modules/rust_minimal.ko\n' \
+         --send-after "# " 'insmod /lib/modules/rust_print.ko\n' --send-after "# " 'lsmod\n' \
+         --send-after "# " 'rmmod rust_minimal\n' --send-after "# " 'dmesg | grep -ci rust\n' \
+         --send-after "# " 'echo M7 $((6*7))\n' --stop-on "M7 42" --max-cycles 10000000000 \
+         2>&1 | tee $BUILD/linux_rust.log ) \
+     && grep -q "Rust minimal sample (init)" $BUILD/linux_rust.log \
+     && grep -q "Rust minimal sample (exit)" $BUILD/linux_rust.log; then
+    echo "LINUX   : PASS (the Rust modules loaded and ran)"
+  else
+    echo "LINUX   : FAIL"; return 1
+  fi
+}
+
 run_linux() {  # [Image]
   image=${1:-/data/buildroot/output/images/Image}
   [ -f "$image" ] || { echo "LINUX   : no kernel image at $image (sw/linux/build.sh builds it)"; return 1; }
@@ -584,6 +612,7 @@ case "$1" in
   harness-check) run_harness_check ;;
   linux)   run_linux "${2:-}" ;;
   linux-mmu) run_linux_mmu "${2:-1}" ;;
+  linux-rust) run_linux_rust ;;
   plic)    run_plic ;;
   params)  run_params ;;
   official) shift; run_official "$@" ;;

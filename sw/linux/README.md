@@ -28,3 +28,23 @@ Log in as `root` (no password). `--stop-on 'login:'` ends the run when the login
 Result (2026-12-24): the kernel boots from the boot ROM, finds the CLINT, the PLIC and the UART (a 16550A), runs
 `/init` in user mode, and the shell answers after about 380 million cycles, under 4 minutes on the dedicated Verilator
 program. `/proc/cpuinfo` reports `rv32ima_zicsr_zifencei_zaamo_zalrsc` and `mmu: none`.
+
+# Linux with virtual memory (milestone 6) and with Rust (milestone 7)
+
+| File | What it is |
+|---|---|
+| `buildroot-mmu.defconfig` | Buildroot settings for milestone 6: as above, but with the MMU, and OpenSBI 1.6 (generic platform, `fw_jump`) built for RV32IMA |
+| `linux-mmu.config` | Kernel settings: Sv32, supervisor mode, the timer through SBI calls, the PLIC's supervisor context, tmpfs, an uncompressed RAM disk |
+| `rust-rv32-6.18.patch` | Rust on 32-bit RISC-V for Linux 6.18.7: the requirements document's patch, adapted, plus two fixes found here (64-bit atomics in debugfs; the code model of Rust modules) |
+| `build_rust.sh` | Milestone 7: downloads LLVM (kernel.org) and Rust 1.91.1 (rustup), builds bindgen, then the kernel with Rust and the Rust samples as modules in the RAM disk, into /data/rust-kernel |
+
+Build and run:
+
+    sw/linux/build.sh mmu             # OpenSBI, the kernel, BusyBox: /data/buildroot/output-mmu/images
+    sim/run.sh linux-mmu 10           # ten boots to a shell, each with its own memory timing
+    sw/linux/build_rust.sh            # after build.sh mmu: the kernel with Rust, /data/rust-kernel/build
+    sim/run.sh linux-rust             # boots it, insmod / lsmod / rmmod of the Rust samples
+
+Results: [docs/milestone6_full_linux.md](../../docs/milestone6_full_linux.md) (ten boots, 876 to 880 million
+cycles each) and [docs/milestone7_rust_kernel.md](../../docs/milestone7_rust_kernel.md) (both Rust samples load and
+run).

@@ -38,7 +38,7 @@ Work down the table. A milestone is finished only when its last column is true. 
 | **4. First Linux** | User mode | – | Boot code, device tree | – | Kernel without virtual memory | It reaches a shell |
 | **5. Virtual memory** | Supervisor mode, Sv32 | Address translation in front of the caches | – | – | – | `rv32si` and the virtual-memory test versions pass |
 | **6. Full Linux (G1)** | Last registers OpenSBI needs | Larger caches | – | – | OpenSBI, Linux, BusyBox | It reaches a shell ten times in a row |
-| **7. Rust in the kernel** | – | – | – | – | Patched 32-bit kernel in QEMU | It loads a Rust module |
+| **7. Rust in the kernel** | – | – | – | – | Patched 32-bit kernel (run on the SoC instead of QEMU) | It loads a Rust module (**done**, 2026-12-25) |
 | **8. Rust driver, polling (G2)** | – | – | – | Version register, size check (both optional) | The driver | Results are right for every size from 1 to 16 |
 | **9. Interrupts and DMA** | – | Coherent DMA | Accelerator interrupt | Interrupt control, 32-bit addresses | DMA in the driver | The same test passes with DMA while other programs run |
 | **10. Out-of-order (G3)** | Out-of-order engine | Caches that keep working during a miss | – | – | In-order core as the reference | Milestones 1 to 9 pass again and every instruction matches |
@@ -143,11 +143,11 @@ Details: the requirements document, section 5
 
 **Today:** bare-metal assembly tests, a bare-metal Rust program that runs on the SoC (`sw/rust/`: console, a typed
 line by interrupt, a test of the whole RAM), and a bare-metal Rust driver that gets 99 of 99 results right. The kernel
-patch for Rust on 32-bit RISC-V is written, but no kernel has been built with it.
+patch for Rust on 32-bit RISC-V is adapted to Linux 6.18.7, and that kernel loads Rust modules on the SoC (milestone 7).
 
 | Step | Build | Milestone | Needs |
 |---|---|---|---|
-| 1 | The patched 32-bit kernel with Rust, in QEMU | 7 | Nothing from the hardware. QEMU must be installed. |
+| 1 | The patched 32-bit kernel with Rust | 7 | **Done** (2026-12-25), on the SoC instead of QEMU: `sw/linux/build_rust.sh`, `sim/run.sh linux-rust` loads the Rust samples with `insmod` ([milestone7_rust_kernel.md](milestone7_rust_kernel.md)) |
 | 2 | A bare-metal Rust program: console, typed input, RAM test | 3 | **Done** (2026-12-23): `sim/run.sh rust full` |
 | 3 | Linux without virtual memory | 4 | **Done** (2026-12-24): `sw/linux/` (Buildroot, Linux 6.18.7, BusyBox), `sim/run.sh linux` reaches a shell |
 | 4 | OpenSBI, full Linux and BusyBox | 6 | **Done** (2026-12-25): `sw/linux/build.sh mmu`, `sim/run.sh linux-mmu 10` reaches a shell ten times in a row |
@@ -224,15 +224,12 @@ map (RAM at `0x8000_0000`, the UART and the PLIC), so the chip must be built fro
 
 ## 5. Start here
 
-Milestones 1 to 6 are finished (2026-12-25): OpenSBI and Linux with virtual memory boot on the SoC to a shell ten
-times in a row (goal G1). These jobs do not depend on each other:
+Milestones 1 to 7 are finished (2026-12-25): OpenSBI and Linux with virtual memory boot on the SoC to a shell ten
+times in a row (goal G1), and the kernel with Rust loads Rust modules there. These jobs do not depend on each other:
 
-1. **Software:** milestone 7, Rust in the kernel, planned in [milestone7_rust_kernel.md](milestone7_rust_kernel.md):
-   an LLVM toolchain, the patched kernel, a Rust sample module on the SoC.
+1. **Software:** milestone 8, the Rust driver for the accelerator with polling (software step 5).
 2. **Memory:** larger caches for simulation ([larger_caches_proposal.md](larger_caches_proposal.md)), waiting for a
    decision.
-2. **Software:** the patched kernel with Rust (milestone 7). The kernel build of `sw/linux/` is the base; it can run on
-   the dedicated Verilator program instead of QEMU, which is not installed.
 3. **Chip:** tag the last version before milestone 3 and start the OpenLane run one night.
 
 ---
