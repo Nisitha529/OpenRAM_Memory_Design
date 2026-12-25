@@ -17,7 +17,12 @@ faults), and code that the program writes itself and runs after fence.i. A handl
 returns behind every trap. Half of the programs (seeds 2, 3, 6, 7, ...) also run with a
 timer interrupt every 200 to 711 cycles; its handler leaves no trace, so compare_trace.py
 can skip it and check that the program goes on exactly as on Spike, which never takes
-an interrupt. At the end every program stores its
+an interrupt. A third of the programs (seeds 3, 6, 9, ...) run under virtual memory: the
+start-up code maps the first 256 KB of RAM with 4 KB pages (more pages than a TLB holds,
+so the walker is busy, and the timer interrupts walks too), turns on Sv32 and goes on in
+supervisor mode, where every machine CSR and every address with nothing behind it traps
+(page faults instead of access faults), as on Spike. An ecall at the end, at a known
+address, brings it back to machine mode. At the end every program stores its
 registers and reads back all its data, so that a wrong store anywhere shows up.
 What they avoid, because the core and Spike may differ there: devices (Spike sees plain
 memory there), instruction fetches from empty addresses (the handler could not come
@@ -42,6 +47,7 @@ REACH = 1024                                # no access is further from its base
 CODE = RAM + 0x18000                        # where programs write code (16 slots of 32 bytes)
 SAVE = RAM + 0x30000                        # the interrupt handler's save area
 TOHOST = RAM + 0x3FF00
+L1, L0 = RAM + 0x36000, RAM + 0x37000       # page tables of the programs under virtual memory
 MTIME, MTIMECMP = 0x0200BFF8, 0x02004000     # CLINT
 EMPTY = [0x00800000, 0x20000000, 0x50000000, 0x84100000, 0xF0000000]   # nothing there, here or on Spike
 LOOP, ADDR = 25, 1                          # loop counter, scratch address
@@ -52,8 +58,8 @@ ALU = "add sub sll slt sltu xor srl sra or and".split()
 ALU_IMM = "addi slti sltiu xori ori andi slli srli srai".split()
 MULDIV = "mul mulh mulhsu mulhu div divu rem remu".split()
 AMO = "amoswap.w amoadd.w amoxor.w amoand.w amoor.w amomin.w amomax.w amominu.w amomaxu.w".split()
-ILLEGAL = [0x00000000, 0xFFFFFFFF, 0x10200073, 0x10C5A52F, 0x00C5B52F, 0x28C5A52F, 0x00C5853B,
-           0x02059513, 0x00010001, 0x7B200073, 0x3405C573]
+ILLEGAL = [0x00000000, 0xFFFFFFFF, 0x00200073, 0x10C5A52F, 0x00C5B52F, 0x28C5A52F, 0x00C5853B,
+           0x02059513, 0x00010001, 0x7B200073, 0x3405C573]   # 0x00200073: uret, gone from the specification
 # opcodes that cannot jump, access memory or reach a CSR, whatever the other bits are
 HARMLESS = [0x33, 0x13, 0x3B, 0x1B, 0x53, 0x0B, 0x2B, 0x57, 0x5B, 0x7B, 0x43, 0x37, 0x17]
 
@@ -61,6 +67,7 @@ HARMLESS = [0x33, 0x13, 0x3B, 0x1B, 0x53, 0x0B, 0x2B, 0x57, 0x5B, 0x7B, 0x43, 0x
 def program(seed, length=350):
     r = random.Random(seed)
     interrupts = seed // 2 % 2 == 1
+    paged = seed % 3 == 0                   # under virtual memory, in supervisor mode
     hot = r.sample(FREE, 4)
     labels, waiting = 0, []                 # waiting: [instructions left, forward label]
 
@@ -219,11 +226,19 @@ def program(seed, length=350):
             return empty()
         return [r.choice(["fence", "fence.i", "wfi", "nop"])]
 
-    out = [".section .text.init", ".globl _start", "_start:", "la x5, handler", "csrw mtvec, x5"]
+    out = [".section .text.init", ".globl _start", "_start:", "la x5, handler", "csrw mtvec, x5",
+           "li x5, 0x1800", "csrs mstatus, x5"]    # MPP after reset is open (the core: 11, Spike: 00)
     if interrupts:                          # the first timer interrupt 100 cycles from now
         out += ["li x5, 0x%x" % SAVE, "csrw mscratch, x5", "li x6, 0x%x" % (r.getrandbits(31) | 1), "sw x6, 8(x5)",
                 "li x5, 0x%x" % MTIME, "lw x6, 0(x5)", "addi x6, x6, 100", "li x5, 0x%x" % MTIMECMP,
                 "sw x6, 0(x5)", "sw x0, 4(x5)", "li x5, 0x80", "csrw mie, x5", "csrsi mstatus, 8"]
+    if paged:                               # identity map of 256 KB, 4 KB pages; on in supervisor mode
+        out += ["li x5, 0x%x" % (L1 + 0x200 * 4), "li x6, 0x%x" % ((L0 >> 12) << 10 | 1), "sw x6, 0(x5)",
+                "li x5, 0x%x" % L0, "li x6, 0x%x" % ((RAM >> 12) << 10 | 0xCF), "li x7, 64",
+                "7:", "sw x6, 0(x5)", "addi x5, x5, 4", "addi x6, x6, 0x400", "addi x7, x7, -1", "bnez x7, 7b",
+                "li x5, 0x%x" % (1 << 31 | L1 >> 12), "csrw satp, x5", "sfence.vma",
+                "li x5, 0x1888", "csrc mstatus, x5", "li x5, 0x800", "csrs mstatus, x5",   # MPP = S;
+                "la x5, 7f", "csrw mepc, x5", "mret", "7:"]   # MIE = MPIE = 0, whatever an interrupt left
     out += ["li x%d, 0x%x" % b for b in BASES.items()]
     for x in FREE:
         out.append("li x%d, %d" % (x, r.choice([0, 1, -1, -2**31, 2**31 - 1, r.getrandbits(32) - 2**31,
@@ -243,6 +258,8 @@ def program(seed, length=350):
         out += ["li x5, 0x%x" % (base - REACH), "li x6, 0x%x" % (base + REACH), "1:"]
         out += ["lw x%d, %d(x5)" % (10 + i, 4 * i) for i in range(8)]
         out += ["addi x5, x5, 32", "bne x5, x6, 1b"]
+    if paged:                               # back to machine mode (see the handler)
+        out += ["end_s: ecall"]
     if interrupts:                          # none after the end: the testbench checks memory then
         out += ["csrci mstatus, 8"]
     out += ["li x5, 0x%x" % TOHOST, "li x6, 1", "sw x6, 0(x5)", "1: j 1b"]
@@ -261,6 +278,8 @@ def program(seed, length=350):
     out += ["csrr x26, mcause", "csrr x27, mtval", "csrr x4, mepc"]
     if seed % 2:
         out += ["csrr x26, mstatus", "sw x27, -1020(x8)"]
+    if paged:                               # the ecall at end_s returns to machine mode
+        out += ["la x27, end_s", "bne x4, x27, 6f", "li x27, 0x1800", "csrs mstatus, x27", "6:"]
     out += ["addi x4, x4, 4", "csrw mepc, x4", "mret"]
     return "\n".join(out) + "\n"
 
@@ -288,7 +307,7 @@ def test(seed):
         log = run(command + ["+prog=%s.hex" % name, "+trace=" + trace, "+max_cycles=300000"]).stdout
         if how == "memory":
             text = open(trace).read()       # Spike's limit: see spike_one in run.sh
-            limit = text.count("\n") + 5000 * (text.count("exception") + text.count("(0x10500073)") + 4)
+            limit = text.count("\n") + 5000 * (text.count("exception") + text.count("interrupt") + text.count("(0x10500073)") + 4)
             run([os.environ["SPIKE"]] + os.environ["SPIKE_OPTIONS"].split() +
                 ["--instructions=%d" % limit, "--log=%s.spike" % name, name + ".elf"])
         result = run([sys.executable, HERE + "/compare_trace.py", "seed %d (%s)" % (seed, how), trace, name + ".spike"])

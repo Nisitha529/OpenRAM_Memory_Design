@@ -2,7 +2,7 @@
 PREFIX ?= riscv64-unknown-elf-
 AS_FLAGS = -march=rv32ima -mabi=ilp32 -nostdlib -nostartfiles -T link.ld
 
-TESTS = test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei test_irq test_fault test_devices test_user test_boot test_params test_matmul
+TESTS = test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei test_irq test_fault test_devices test_user test_super test_vm test_boot test_params test_matmul
 
 all: $(TESTS:%=%.hex)
 

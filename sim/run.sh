@@ -18,6 +18,9 @@
 #   sim/run.sh linux [Image]    milestone 4: boot Linux (sw/linux/build.sh builds it, default
 #                               /data/buildroot/output/images/Image) on the harness, log in as root,
 #                               run a few commands; passes when the shell answers (about 4 minutes)
+#   sim/run.sh linux-mmu [n]    milestone 6: boot OpenSBI and Linux with virtual memory (sw/linux/build.sh
+#                               mmu builds them into /data/buildroot/output-mmu/images) n times
+#                               (default 1), log in, run a few commands; passes when the shell answers
 #   sim/run.sh ideal  <prog>    core with perfect memories
 #   sim/run.sh cached <prog>    core + L1I + L1D + L2 + DRAM
 #   sim/run.sh official [name]  official RISC-V tests: all, one suite (rv32ui) or one test (rv32ui/add)
@@ -39,7 +42,7 @@
 #     for the short programs, Verilator for test_matmul (see pick_sim below)
 #   STALL=<percent> random pipeline stalls for ideal (default 0)
 #   PARAMS="NAME=value ..." core parameters for ideal and cached, in decimal: HART_ID, RESET_PC,
-#     MTVEC_RESET, EN_M, EN_A, EN_U, EN_TRACE (see rtl/core/riscv_module.v). The programs expect the defaults.
+#     MTVEC_RESET, EN_M, EN_A, EN_U, EN_S, EN_TRACE (see rtl/core/riscv_module.v). The programs expect the defaults.
 #   SPIKE=<file> the Spike program (default /data/spike/install/bin/spike)
 #   MAX_CYCLES=<n> simulation timeout (default 500000)
 #   MEM_BITS=<n> RAM the testbench models, 2^n bytes from 0x8000_0000 (default 18: 256 KB, enough
@@ -47,7 +50,7 @@
 #   UART_RX=<file> characters to type into the UART once the program listens (tb_soc +uart_rx)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
 # <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap,
-# test_atomic, test_fencei, test_irq, test_fault, test_devices, test_user).
+# test_atomic, test_fencei, test_irq, test_fault, test_devices, test_user, test_super, test_vm).
 set -e
 cd "$(dirname "$0")"
 ROOT=..
@@ -154,23 +157,33 @@ run_prog() {  # mode prog
 # Official RISC-V tests (sim/riscv-tests/), each run three ways. A test listed in
 # known_failures is expected to fail; any other failure, or a listed test that passes,
 # makes the command fail. rv32ui, rv32um and rv32ua also run twice with a timer
-# interrupt every few hundred cycles (start-up code in riscv-tests/timer/; milestone 2).
+# interrupt every few hundred cycles (start-up code in riscv-tests/timer/; milestone 2),
+# and once more in user mode under virtual memory (rows suite+vm: the official env/v start-up
+# code, a small supervisor kernel that pages the test in on demand; milestone 5). env/v
+# needs 512 KB, so the testbenches here model that much (MEM_BITS = 19).
 TIMER_SUITES="rv32ui rv32um rv32ua"
-run_official() {  # [suite | suite/test] ...
+VM_SUITES="rv32ui rv32um rv32ua"
+run_official() {  # [suite | suite/test | suite+vm | suite+vm/test] ...
   T=riscv-tests; LOGS=$BUILD/riscv-tests
   sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
+  MEM_BITS=${MEM_BITS:-19}
   tests=""
-  for arg in ${@:-rv32ui rv32um rv32ua rv32mi}; do
-    case "$arg" in
-      */*) [ -f $T/isa/$arg.S ] || { echo "no such test: $arg"; return 1; }; tests="$tests $arg" ;;
-      *)   [ -d $T/isa/$arg ] || { echo "no such suite: $arg"; return 1; }
-           tests="$tests $(cd $T/isa && ls $arg/*.S | sed 's/\.S$//')" ;;
+  for arg in ${@:-rv32ui rv32um rv32ua rv32mi rv32si rv32ui+vm rv32um+vm rv32ua+vm}; do
+    base=${arg/+vm/}; vm=${arg#${base%%/*}}; vm=${vm%%/*}           # vm: "+vm" or ""
+    case "$base" in
+      */*) [ -f $T/isa/$base.S ] || { echo "no such test: $arg"; return 1; }; tests="$tests $arg" ;;
+      *)   [ -d $T/isa/$base ] || { echo "no such suite: $arg"; return 1; }
+           tests="$tests $(cd $T/isa && ls $base/*.S | sed "s/\\.S$//; s|/|$vm/|")" ;;
     esac
   done
-  suites=$(printf '%s\n' $tests | cut -d/ -f1 | sort -u | tr '\n' ' ')
-  timed=$(printf '%s\n' $tests | grep -E "^($(echo $TIMER_SUITES | tr ' ' '|'))/" || true)
-  make -s -j "$(nproc)" -C $T SUITES="$suites" >/dev/null
+  plain=$(printf '%s\n' $tests | grep -v '+vm/' || true)
+  paged=$(printf '%s\n' $tests | grep '+vm/' | sed 's/+vm//' || true)
+  suites=$(printf '%s\n' $plain | cut -d/ -f1 | sort -u | tr '\n' ' ')
+  vsuites=$(printf '%s\n' $paged | cut -d/ -f1 | sort -u | tr '\n' ' ')
+  timed=$(printf '%s\n' $plain | grep -E "^($(echo $TIMER_SUITES | tr ' ' '|'))/" || true)
+  [ -z "$plain" ] || make -s -j "$(nproc)" -C $T SUITES="$suites" >/dev/null
   [ -z "$timed" ] || make -s -j "$(nproc)" -C $T ENV=timer SUITES="$suites" >/dev/null
+  [ -z "$paged" ] || make -s -j "$(nproc)" -C $T ENV=v SUITES="$vsuites" >/dev/null
 
   build_tb ideal $sim;  tb_ideal=$TB
   build_tb cached $sim; tb_cached=$TB
@@ -183,8 +196,13 @@ run_official() {  # [suite | suite/test] ...
       timer-stalls) run="$tb_ideal +stall=30";   dir=riscv-tests-timer; list=$timed ;;
       timer-caches) run="$tb_cached";            dir=riscv-tests-timer; list=$timed ;;
     esac
-    printf '%s\n' $list | tr / - | (cd $BUILD && xargs -r -P "$(nproc)" -I{} sh -c \
+    printf '%s\n' $list | { grep -v '+vm/' || true; } | tr / - | (cd $BUILD && xargs -r -P "$(nproc)" -I{} sh -c \
       "$run +prog=$dir/{}.hex +max_cycles=200000 2>&1 | grep -vE ' (Reading|Writing) ' > riscv-tests/{}.$how.log")
+    # paged: riscv-tests-v/rv32ui-add.hex, logged as rv32ui+vm-add
+    case $how in memory|stalls|caches)
+      printf '%s\n' $paged | tr / - | (cd $BUILD && xargs -r -P "$(nproc)" -I{} sh -c \
+        "$run +prog=riscv-tests-v/{}.hex +max_cycles=3000000 2>&1 | grep -vE ' (Reading|Writing) ' > riscv-tests/\$(echo {} | sed 's/-/+vm-/').$how.log") ;;
+    esac
   done
 
   echo "Official RISC-V tests ($sim)"
@@ -234,14 +252,52 @@ run_official() {  # [suite | suite/test] ...
 # a mode in known_failures.
 SPIKE=${SPIKE:-/data/spike/install/bin/spike}
 have_spike() { [ -x "$SPIKE" ]; }
-# The same machine as our core: the same extensions, machine mode only, 256 KB at address 0,
-# no memory protection, no triggers. Without the device tree Spike has no devices at all:
-# no boot ROM in our memory, and no timer, so it never takes an interrupt (compare_trace.py
-# skips the core's interrupt handlers). Where our CLINT is, Spike has plain memory.
-SPIKE_OPTIONS="--isa=rv32ima_zicsr_zifencei_zicntr --priv=mu --pmpregions=0 --triggers=0 \
-  --disable-dtb --no-dm --wfi-as-nop -m0x80000000:0x4000000,0x2000000:0x10000,0xc000000:0x4000000,0x10000000:0x1000 \
+# The same machine as our core: the same extensions, machine, supervisor and user mode,
+# 64 MB at 0x8000_0000, no memory protection, no triggers. Spike gets our own device tree
+# (spike_dtb): one hart with the Sv32 MMU and no devices at all, so no timer, and it never
+# takes a timer or device interrupt (compare_trace.py skips the core's handlers). Where our
+# CLINT, PLIC and UART are, Spike has plain memory. Its boot ROM at 0x1000 holds 5
+# instructions that jump to the program; compare_trace.py skips them.
+SPIKE_ISA=rv32ima_zicsr_zifencei_zicntr
+SPIKE_DTB=$PWD/$BUILD/spike.dtb
+SPIKE_OPTIONS="--isa=$SPIKE_ISA --priv=msu --pmpregions=0 --triggers=0 --dtb=$SPIKE_DTB \
+  --no-dm --wfi-as-nop -m0x80000000:0x4000000,0x2000000:0x10000,0xc000000:0x4000000,0x10000000:0x1000 \
   -l --log-commits"
 export SPIKE SPIKE_OPTIONS
+
+# Without a device tree (--disable-dtb) Spike has no MMU, and the one it makes itself has a
+# timer. Ours names the hart, its extensions and the Sv32 MMU; dtc comes with Spike
+# (sim/build_spike.sh).
+spike_dtb() {
+  mkdir -p $BUILD
+  cat > $BUILD/spike.dts <<DTS
+/dts-v1/;
+/ {
+  #address-cells = <2>;
+  #size-cells = <2>;
+  compatible = "ucbbar,spike-bare-dev";
+  model = "ucbbar,spike-bare";
+  cpus {
+    #address-cells = <1>;
+    #size-cells = <0>;
+    timebase-frequency = <10000000>;
+    cpu@0 {
+      device_type = "cpu";
+      reg = <0>;
+      status = "okay";
+      compatible = "riscv";
+      riscv,isa = "$SPIKE_ISA";
+      mmu-type = "riscv,sv32";
+    };
+  };
+  memory@80000000 {
+    device_type = "memory";
+    reg = <0x0 0x80000000 0x0 0x4000000>;
+  };
+};
+DTS
+  "$(dirname "$SPIKE")/dtc" -q -I dts -O dtb -o $SPIKE_DTB $BUILD/spike.dts
+}
 
 build_trace_tb() {  # sim: testbenches with the trace port on, in tb_ideal and tb_cached
   PARAMS=EN_TRACE=1 TAG=_trace build_tb ideal $1;  tb_ideal=$TB
@@ -260,8 +316,8 @@ spike_one() {  # name elf hex (runs in $BUILD)
     $run +prog=$3 +trace=$out.$how.trace +max_cycles=500000 2>&1 | grep -vE ' (Reading|Writing) ' > $out.$how.log
   done
   # The program ends Spike by writing tohost. The limit only matters if it never does:
-  # Spike counts it in blocks of 5000 instructions, and a trap or a wfi uses up its block.
-  limit=$(awk '/exception|\(0x10500073\)/ {t++} END {print NR + 5000 * (t + 4)}' $out.memory.trace)
+  # Spike counts it in blocks of 5000 instructions, and a trap, an interrupt or a wfi uses up its block.
+  limit=$(awk '/exception|interrupt|\(0x10500073\)/ {t++} END {print NR + 5000 * (t + 4)}' $out.memory.trace)
   timeout 120 "$SPIKE" $SPIKE_OPTIONS --instructions=$limit --log=$out.spike $2 > $out.spike.out 2>&1 || true
   for how in memory stalls caches; do
     if python3 ../compare_trace.py $1 $out.$how.trace $out.spike > $out.$how.cmp 2>&1; then rm -f $out.$how.trace; fi
@@ -269,16 +325,17 @@ spike_one() {  # name elf hex (runs in $BUILD)
   grep -q DIFFERENT $out.*.cmp || rm -f $out.spike       # these get large
 }
 
-need_spike() { have_spike || { echo "$1: $SPIKE not found; sim/build_spike.sh builds it"; return 1; }; }
+need_spike() { have_spike || { echo "$1: $SPIKE not found; sim/build_spike.sh builds it"; return 1; }; spike_dtb; }
 
-run_spike() {  # [program | suite | suite/test] ...    suite+timer: with timer interrupts
+run_spike() {  # [program | suite | suite/test] ...    suite+timer: with timer interrupts; suite+vm: env/v
   need_spike "SPIKE   " || return 1
   T=riscv-tests; sim=${SIM:-$(have_verilator && echo verilator || echo icarus)}
+  MEM_BITS=${MEM_BITS:-19}                      # env/v needs 512 KB (see run_official)
   list=""
-  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei test_fault test_user \
-                 rv32ui rv32um rv32ua rv32mi rv32ui+timer rv32um+timer rv32ua+timer}; do
+  for arg in ${@:-test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei test_fault test_user test_super test_vm \
+                 rv32ui rv32um rv32ua rv32mi rv32si rv32ui+timer rv32um+timer rv32ua+timer rv32ui+vm rv32um+vm rv32ua+vm}; do
     suite=${arg%%[+/]*}; env=p
-    case "$arg" in *+timer*) env=timer ;; esac
+    case "$arg" in *+timer*) env=timer ;; *+vm*) env=v ;; esac
     if [ -f $ROOT/sw/$arg.S ]; then build_prog $arg; list="$list $arg"
     elif [ -d $T/isa/$suite ]; then
       make -s -j "$(nproc)" -C $T ENV=$env SUITES="$suite" >/dev/null
@@ -294,6 +351,7 @@ run_spike() {  # [program | suite | suite/test] ...    suite+timer: with timer i
   for t in $list; do
     case $t in
       *+timer/*) f=riscv-tests-timer/$(echo ${t/+timer/} | tr / -) ;;
+      *+vm/*)    f=riscv-tests-v/$(echo ${t/+vm/} | tr / -) ;;
       */*)       f=riscv-tests/$(echo $t | tr / -) ;;
       *)         f=../$ROOT/sw/$t ;;
     esac
@@ -394,6 +452,32 @@ run_harness_check() {
 }
 
 # Milestone 4: Linux without virtual memory reaches a shell
+# Milestone 6: OpenSBI (fw_jump) at 0x8000_0000 takes the device tree from the boot ROM, moves it
+# to 0x8220_0000 and starts the kernel at 0x8040_0000 in supervisor mode. "Ten times in a row"
+# is run_linux_mmu 10: each boot is a new run of the harness whose memory takes 4 to 7 cycles per
+# line, from a random sequence with another seed each time, so that interrupts land elsewhere and
+# every boot takes its own path at about the same speed.
+run_linux_mmu() {  # [times]
+  dir=${LINUX_MMU:-/data/buildroot/output-mmu/images}
+  for f in fw_jump.bin Image; do
+    [ -f "$dir/$f" ] || { echo "LINUX   : no $dir/$f (sw/linux/build.sh mmu builds it)"; return 1; }
+  done
+  build_harness
+  for i in $(seq 1 $1); do
+    if ( set -o pipefail
+         $HARNESS --load 0x80000000 "$dir/fw_jump.bin" --load 0x80400000 "$dir/Image" --latency 4 --jitter 4 --seed $i \
+           --send-after "login:" 'root\n' --send-after "# " 'uname -a\n' \
+           --send-after "# " 'cat /proc/cpuinfo\n' --send-after "# " 'cat /proc/interrupts\n' \
+           --send-after "# " 'echo M6 $((6*7))\n' --stop-on "M6 42" --max-cycles 10000000000 \
+           2>&1 | tee $BUILD/linux_mmu_$i.log ); then
+      echo "LINUX   : boot $i of $1: PASS (the shell answered)"
+    else
+      echo "LINUX   : boot $i of $1: FAIL"; return 1
+    fi
+  done
+  echo "LINUX   : PASS ($1 boots)"
+}
+
 run_linux() {  # [Image]
   image=${1:-/data/buildroot/output/images/Image}
   [ -f "$image" ] || { echo "LINUX   : no kernel image at $image (sw/linux/build.sh builds it)"; return 1; }
@@ -439,7 +523,7 @@ run_params() {
   # 2. a program that expects other values than the defaults (RESET_PC 0x8000_0100, MTVEC_RESET
   #    0x8000_0200; PARAMS are decimal)
   for mode in ideal cached; do
-    PARAMS="RESET_PC=2147483904 MTVEC_RESET=2147484160 HART_ID=3 EN_M=0 EN_A=0 EN_U=0" run_prog $mode test_params \
+    PARAMS="RESET_PC=2147483904 MTVEC_RESET=2147484160 HART_ID=3 EN_M=0 EN_A=0 EN_U=0 EN_S=0" run_prog $mode test_params \
       || bad_params="$bad_params test_params($mode)"
   done
   # 3. the boot ROM: a core that starts there, as the SoC does (RESET_PC 0x1000)
@@ -458,7 +542,7 @@ run_params() {
     fi
   done <<EOF
 DATA_WIDTH=64 DATA_WIDTH_must_be_32
-EN_S=1 EN_S_supervisor_mode_is_not_built_yet
+EN_U=0 EN_S_needs_EN_U
 RESET_PC=258 RESET_PC_must_be_a_multiple_of_4
 MTVEC_RESET=513 MTVEC_RESET_must_be_a_multiple_of_4
 EOF
@@ -499,6 +583,7 @@ case "$1" in
   harness) shift; build_harness; $HARNESS "$@" ;;
   harness-check) run_harness_check ;;
   linux)   run_linux "${2:-}" ;;
+  linux-mmu) run_linux_mmu "${2:-1}" ;;
   plic)    run_plic ;;
   params)  run_params ;;
   official) shift; run_official "$@" ;;
@@ -513,7 +598,7 @@ case "$1" in
     run_uart    || bad="$bad uart"
     run_plic    || bad="$bad plic"
     run_params  || bad="$bad params"
-    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei test_irq test_fault test_devices test_user; do
+    for p in test_core test_mem test_bytes test_muldiv test_csr test_trap test_atomic test_fencei test_irq test_fault test_devices test_user test_super test_vm; do
       run_prog ideal  $p || bad="$bad $p(ideal)"
       run_prog cached $p || bad="$bad $p(cached)"
       if diff -q $BUILD/${p}_ideal.regs $BUILD/${p}_cached.regs >/dev/null; then

@@ -31,6 +31,8 @@ module top_module (
     .irq_software (1'b0),
     .irq_timer    (1'b0),
     .irq_external (1'b0),
+    .irq_s_external (1'b0),
+    .mtime          (64'd0),
     .ifault       (1'b0),            // the old memories: everything is memory
     .daddr_mem    (1'b1),
     .daddr_io     (1'b0)

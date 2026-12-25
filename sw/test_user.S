@@ -1,21 +1,22 @@
 // test_user.S - user mode (PRIV-1, milestone 4): mret into user mode, traps from there back
 // into machine mode, and what user mode may not do. sim/run.sh spike compares it with Spike
-// (--priv=mu) instruction by instruction.
+// (--priv=msu) instruction by instruction.
 //
-//   1  misa reports U; mstatus.MPP keeps only machine (11) or user (00): 01 and 10 become 00,
-//      as on Spike; MPRV and TW can be written; mcounteren keeps CY, TM and IR
+//   1  misa reports S and U; mstatus.MPP keeps machine (11), supervisor (01) and user (00): 10
+//      becomes 00, as on Spike; MPRV and TW can be written; mcounteren keeps CY, TM and IR
 //   2  mret with MPP = 00 enters user mode at mepc; mstatus then shows MPP = 00
 //   3  ecall in user mode: cause 8; the handler sees MPP = 00; mret goes back to user mode
 //   4  user mode may not touch machine CSRs (mstatus, mscratch, mhartid): illegal
 //      instruction, mtval = the instruction, rd unchanged
-//   5  cycle and instret in user mode only with their mcounteren bit (CY, IR); never writable
-//   6  mret in user mode is illegal; wfi is fine while TW = 0 and illegal with TW = 1
+//   5  cycle and instret in user mode only with their bit (CY, IR) in mcounteren and scounteren;
+//      never writable
+//   6  mret in user mode is illegal; so is wfi, with supervisor mode there (as on Spike)
 //   7  other traps in user mode (misaligned load, access fault, illegal instruction, ebreak)
 //      record MPP = 00 and return to user mode
 //   8  back to machine mode; an mret into user mode clears MPRV
 //
 // The handler counts traps in s8 and saves mcause (s9), mepc (s10), mtval (s11) and
-// mstatus (s5). A user-mode ecall asks for a service in a7: 1 mcounteren = a0, 2 TW = a0,
+// mstatus (s5). A user-mode ecall asks for a service in a7: 1 mcounteren = scounteren = a0, 2 TW = a0,
 // 3 continue in machine mode at a0. Everything else returns behind the trapping instruction.
 #include "common.h"
 
@@ -70,15 +71,17 @@ _start:
 
   // ---- 1. machine mode: misa, mstatus fields, mcounteren ----
   csrr a0, misa
-  CHECK a0, 0x40101101, 1        // RV32 I M A and U
+  CHECK a0, 0x40141101, 1        // RV32 I M A, S and U
   li   t0, MPP
   csrc mstatus, t0
   li   t0, 0x0800
-  csrs mstatus, t0               // MPP = 01 (supervisor, not here) ...
+  csrs mstatus, t0               // MPP = 01: supervisor ...
   csrr a0, mstatus
   li   t0, MPP
   and  a0, a0, t0
-  CHECK a0, 0, 2                 // ... becomes 00
+  CHECK a0, 0x0800, 2            // ... stays
+  li   t0, MPP
+  csrc mstatus, t0
   li   t0, 0x1000
   csrs mstatus, t0               // MPP = 10 (reserved) ...
   csrr a0, mstatus
@@ -141,11 +144,8 @@ t_ecall:
 
   // ---- 6. mret and wfi ----
   UILLEGAL 40, mret
-  wfi                            // TW = 0: fine
+  UILLEGAL 41, wfi               // illegal in user mode when supervisor mode exists
   CHECKR s8, s7, 12
-  SERVICE 2, 1                   // TW = 1
-  UILLEGAL 41, wfi
-  SERVICE 2, 0
 
   // ---- 7. other traps from user mode ----
   addi t0, s3, 2
@@ -225,6 +225,7 @@ handler:
   j    1f
 2:
   csrw mcounteren, a0
+  csrw scounteren, a0            // with supervisor mode, user mode needs both
   j    1f
 3:
   li   tp, TW

@@ -53,7 +53,7 @@ module tb_params #(parameter W = 32);
     .clk(clk), .reset(reset), .raddr(raddr), .rdata(rdata), .exists(exists), .readonly(readonly),
     .commit_m(commit_m), .retire(retire), .we(we), .waddr(waddr), .wdata(wdata),
     .trap(trap), .cause(cause), .epc(epc), .tval(tval), .mret(mret), .mtvec(mtvec), .mepc(mepc),
-    .intr(intr), .irq_software(irq_s), .irq_timer(irq_t), .irq_external(irq_e), .irq_valid(irq_valid), .irq_code(irq_code)
+    .intr(intr), .sret(1'b0), .irq_s_external(1'b0), .mtime(64'd0), .irq_software(irq_s), .irq_timer(irq_t), .irq_external(irq_e), .irq_valid(irq_valid), .irq_code(irq_code)
   );
 
   function listed(input [11:0] a);
@@ -92,13 +92,14 @@ module tb_params #(parameter W = 32);
   reg          u_we = 0, u_trap = 0, u_mret = 0, u_irq_t = 0;
   reg  [W-1:0] u_wdata = 0;
   wire [W-1:0] u_rdata;
-  wire         u_exists, u_priv_u, u_allowed, u_irq_valid;
+  wire         u_exists, u_allowed, u_irq_valid;
+  wire [1:0]   u_priv;
   csr #(.DATA_WIDTH(W), .EN_U(1)) u_csru (
     .clk(clk), .reset(reset), .raddr(u_raddr), .rdata(u_rdata), .exists(u_exists), .readonly(),
     .commit_m(1'b0), .retire(1'b0), .we(u_we), .waddr(u_waddr), .wdata(u_wdata),
     .trap(u_trap), .cause(4'd8), .epc(ZERO), .tval(ZERO), .mret(u_mret), .mtvec(), .mepc(),
-    .intr(1'b0), .irq_software(1'b0), .irq_timer(u_irq_t), .irq_external(1'b0), .irq_valid(u_irq_valid),
-    .irq_code(), .priv_u(u_priv_u), .tw(), .allowed(u_allowed)
+    .intr(1'b0), .sret(1'b0), .irq_s_external(1'b0), .mtime(64'd0), .irq_software(1'b0), .irq_timer(u_irq_t), .irq_external(1'b0), .irq_valid(u_irq_valid),
+    .irq_code(), .priv(u_priv), .tw(), .allowed(u_allowed)
   );
   task uwrite(input [11:0] a, input [W-1:0] v);
     begin @(negedge clk); u_we = 1; u_waddr = a; u_wdata = v; @(negedge clk); u_we = 0; end
@@ -122,7 +123,7 @@ module tb_params #(parameter W = 32);
         .clk(clk), .reset(reset), .raddr(12'h301), .rdata(misa[g]), .exists(), .readonly(),
         .commit_m(1'b0), .retire(1'b0), .we(1'b0), .waddr(12'd0), .wdata(ZERO),
         .trap(1'b0), .cause(4'd0), .epc(ZERO), .tval(ZERO), .mret(1'b0), .mtvec(), .mepc(),
-        .intr(1'b0), .irq_software(1'b0), .irq_timer(1'b0), .irq_external(1'b0), .irq_valid(), .irq_code()
+        .intr(1'b0), .sret(1'b0), .irq_s_external(1'b0), .mtime(64'd0), .irq_software(1'b0), .irq_timer(1'b0), .irq_external(1'b0), .irq_valid(), .irq_code()
       );
     end
   endgenerate
@@ -133,14 +134,15 @@ module tb_params #(parameter W = 32);
   generate
     for (g = 0; g < 8; g = g + 1) begin : g_ctl
       controller #(.DATA_WIDTH(W), .EN_M(g & 1), .EN_A((g >> 1) & 1), .EN_S((g >> 2) & 1)) u (
-        .clk(clk), .reset(reset), .instr(instr), .validd(1'b1), .ifaultd(1'b0), .eqe(1'b0), .lte(1'b0), .ltue(1'b0),
-        .daddr_mem(1'b1), .daddr_io(1'b0), .csr_ok_e(1'b1), .priv_u(1'b0), .st_tw(1'b0),
+        .clk(clk), .reset(reset), .instr(instr), .validd(1'b1), .ifaultd(1'b0), .ipfaultd(1'b0), .eqe(1'b0), .lte(1'b0), .ltue(1'b0),
+        .daddr_mem(1'b1), .daddr_io(1'b0), .csr_ok_e(1'b1), .priv(2'b11), .st_tw(1'b0), .st_tvm(1'b0), .st_tsr(1'b0),
         .flushe(1'b0), .freeze(1'b0), .mdstall(1'b0), .misal_e(1'b0), .tgtmis_e(1'b0),
         .csr_exists_e(1'b1), .csr_ro_e(1'b0), .mule(), .dive(), .resultsrce0(), .resultsrcw(),
         .memwritee(), .memreade(), .memwritem(), .memreadm(), .pcjalsrce(), .pcsrce(), .alusrcae(),
         .alusrcbe(), .regwritem(), .regwritew(), .immsrcd(), .alucontrole(), .funct3e(), .funct3w(),
         .exc_e(), .tvalsel_e(), .redirect(), .trap_m(), .mret_m(), .causem(), .commit_m(), .retire(),
-        .csr_we(), .trap_now(), .mret_now(), .irq_valid(1'b0), .irq_code(4'd0), .irq_e(), .intm()
+        .csr_we(), .trap_now(), .mret_now(), .irq_valid(1'b0), .irq_code(4'd0), .irq_e(), .intm(),
+        .vm_miss(1'b0), .vm_pfault(1'b0), .vm_afault(1'b0), .vm_req(), .vm_store(), .vmstall()
       );
       assign legal[g] = u.legal;
     end
@@ -278,7 +280,7 @@ module tb_params #(parameter W = 32);
     // user mode: MPP holds 11 or 00, MPRV and TW are stored, mcounteren, the mode itself,
     // what user mode may read, machine interrupts in user mode
     ureads("U: mstatus after reset", 12'h300, 'h1800);
-    same("U: machine mode after reset", u_priv_u, 0);
+    same("U: machine mode after reset", u_priv == 2'b00, 0);
     u_raddr = 12'h306; #1; same("U: mcounteren exists", u_exists, 1);
     ureads("U: mcounteren after reset", 12'h306, ZERO);
     uwrite(12'h306, ONES);   ureads("U: mcounteren bits", 12'h306, 'h7);
@@ -287,7 +289,7 @@ module tb_params #(parameter W = 32);
     uwrite(12'h300, ONES);   ureads("U: mstatus writable bits", 12'h300, 'h221888);
     uwrite(12'h300, 'h20000);                                     // MPRV = 1, MPP = user
     upulse(0);
-    same("U: mret enters user mode", u_priv_u, 1);
+    same("U: mret enters user mode", u_priv == 2'b00, 1);
     ureads("U: mret clears MPRV, MPP = user", 12'h300, 'h80);
     uallowed("U: no mstatus in user mode", 12'h300, 0);
     uallowed("U: no mcycle in user mode", 12'hB00, 0);
@@ -308,7 +310,7 @@ module tb_params #(parameter W = 32);
     repeat (2) @(negedge clk);
     same("U: machine interrupts always on in user mode", u_irq_valid, 1);
     upulse(1);                                                    // trap from user mode
-    same("U: a trap enters machine mode", u_priv_u, 0);
+    same("U: a trap enters machine mode", u_priv == 2'b00, 0);
     ureads("U: MPP = 00 after a trap from user mode", 12'h300, ZERO);
     @(negedge clk);
     same("U: machine mode with MIE = 0: no interrupt", u_irq_valid, 0);
@@ -316,7 +318,7 @@ module tb_params #(parameter W = 32);
     upulse(1);                                                    // trap from machine mode
     ureads("U: MPP = 11 after a trap from machine mode", 12'h300, 'h1800);
     upulse(0);
-    same("U: mret with MPP = 11 stays in machine mode", u_priv_u, 0);
+    same("U: mret with MPP = 11 stays in machine mode", u_priv == 2'b00, 0);
     ureads("U: MPP = user after that mret", 12'h300, 'h80);
 
     // legal instructions, from the GNU assembler

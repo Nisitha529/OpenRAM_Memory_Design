@@ -180,6 +180,19 @@ This is the largest step.
 
 **Done when:** `rv32si` passes, and `rv32ui`, `rv32um` and `rv32ua` pass in their virtual-memory versions.
 
+**Supervisor mode: done (2026-12-24, step 5a of [milestone5_supervisor_vm.md](milestone5_supervisor_vm.md)).**
+Delegation, the supervisor CSRs and interrupts, `sret`, TW, TVM and TSR, and vectored trap addresses. `rv32si` passes
+except `dirty`, which needs paging; the new `test_super` matches Spike (`--priv=msu`); 34 of 34 planted bugs are
+caught; with `EN_S = 0` the core is proven equal to the milestone-4 core.
+
+**Data translation: done (2026-12-25, step 5b).** An 8-entry data TLB and a walker that reads through the L1D (the
+design doc explains why, not the L2); `rv32si` now passes completely and the new `test_vm` matches Spike.
+
+**Step 5 finished (2026-12-25, step 5c).** An 8-entry instruction TLB shares the walker; `rv32ui`, `rv32um` and
+`rv32ua` pass in their virtual-memory versions (`env/v`) and match Spike instruction by instruction. 76 planted bugs
+over the three steps are caught (the ones that change behaviour), and with `EN_S = 0` the core is proven equal to the
+milestone-4 core.
+
 ### Step 6: what OpenSBI expects (milestone 6)
 
 `misa` reports the real features, and `time` returns the timer's value (PRIV-5, PRIV-6).

@@ -24,6 +24,8 @@ module datapath #(
   input             mule,         // M extension: multiply in execute
   input             dive,         // M extension: divide / remainder in execute
   output            mdstall,      // divide busy: hold F/D/E, bubble into M
+  input             vmstall,      // a load or store waits for its translation: the same,
+                                  // and execute keeps its forwarded operands
   // traps (see controller.v and csr.v)
   output            validd,       // decode holds a fetched instruction
   output            ifaultd,      // ... fetched from an address with nothing behind it
@@ -32,8 +34,17 @@ module datapath #(
   output            csr_exists_e, // execute: the CSR exists
   output            csr_ro_e,     // execute: ... and is read-only
   output            csr_ok_e,     // execute: ... and the current mode may use it
-  output            priv_u,       // the core runs in user mode
+  output     [1:0]  priv,         // the mode now (csr.v)
   output            st_tw,        // mstatus.TW
+  output            st_tvm,       // mstatus.TVM
+  output            st_tsr,       // mstatus.TSR
+  output     [DATA_WIDTH-1:0] satp,  // for the address translation (dmmu.v)
+  output            mprv,
+  output     [1:0]  mpp,
+  output            sum,
+  output            mxr,
+  output            satp_wr,      // a satp write commits now
+  input             sret_m,       // the return in the memory stage is an sret
   input             exc_e,        // execute: the instruction traps
   input      [2:0]  tvalsel_e,    // ... and its mtval
   input             redirect,     // commit point: fetch from redirectpc, drop F/D/E
@@ -50,6 +61,7 @@ module datapath #(
   input             irq_software, // interrupt inputs (csr.v)
   input             irq_timer,
   input             irq_external,
+  input             irq_s_external, // SEIP, from the interrupt controller's supervisor context
   output            irq_valid,    // an enabled interrupt is pending
   output     [3:0]  irq_code,
   output            eqe,          // TIMING: rs1 == rs2 (forwarded operands)
@@ -57,7 +69,12 @@ module datapath #(
   output            ltue,         // TIMING: rs1 <  rs2, unsigned
   output     [DATA_WIDTH-1:0] pcf,
   input      [31:0] instrf,
+  input      [63:0] mtime,        // the CLINT's mtime, for the time CSR
   input             ifault,       // instrf comes from an address with nothing behind it
+  input             ipfault,      // ... or its fetch had a page fault (mmu.v, EN_S)
+  input             fmiss,        // the fetch at pcf missed the instruction TLB: send decode a
+                                  // bubble and fetch pcf again
+  output            ipfaultd,     // decode: its fetch had a page fault
   output     [31:0] instrd,
   output     [DATA_WIDTH-1:0] aluresultm,
   output     [DATA_WIDTH-1:0] writedatam,   // store data in its byte lanes
@@ -112,8 +129,11 @@ module datapath #(
   wire [DATA_WIDTH-1:0] divresulte, exresulte, mulresultw;
   wire [DATA_WIDTH-1:0] csrdatae;
   wire [31:0] instre;             // an instruction has 32 bits at every width
-  wire [DATA_WIDTH-1:0] xdatae, xdatam, pcnormal, redirectpc, mtvec, mepc;
-  wire [DATA_WIDTH-1:0] csrsrce, csrwdatae, tvale;
+  wire [DATA_WIDTH-1:0] xdatae, xdatam, pcnormal, redirectpc, mtvec, mepc, tvec, sepc;
+  wire unused_mtvec = &{1'b0, mtvec};
+  wire estall = mdstall | vmstall;                         // execute holds, memory gets bubbles
+  wire fstall = fmiss & ~pcsrce;                           // a taken branch moves fetch anyway
+  wire [DATA_WIDTH-1:0] csrsrce, csrwdatae, tvale, csrrmwe;
   wire [11:0] csraddrm;
   wire [4:0]  rdd;
 
@@ -138,15 +158,16 @@ module datapath #(
   );
 
   // A redirect from the commit point wins over everything in the younger stages:
-  // a trap goes to the handler, mret back to mepc, a CSR write to the next
-  // instruction (fetched again, so that it sees the new value).
-  assign redirectpc = trap_m ? mtvec : (mret_m ? mepc : pcplus4m);
+  // a trap goes to the handler (mtvec, or stvec when it is delegated), mret back to mepc,
+  // sret to sepc, a CSR write, fence.i or sfence.vma to the next instruction (fetched
+  // again, so that it sees the new state).
+  assign redirectpc = trap_m ? tvec : (mret_m ? (sret_m ? sepc : mepc) : pcplus4m);
   assign pcnextf    = redirect ? redirectpc : pcnormal;
 
   flopenr #(.DATA_WIDTH(DATA_WIDTH), .RESET_VALUE(RESET_PC)) u_if(
     .clk      (clk),
     .reset    (reset),
-    .en       (redirect | (~stallf & ~freeze & ~mdstall)),
+    .en       (redirect | (~stallf & ~freeze & ~estall & ~fstall)),
     .d        (pcnextf),
     .q        (pcf)
   );
@@ -154,7 +175,7 @@ module datapath #(
   // CACHE: a synchronous memory needs the address one cycle early. That is the
   // next PC, unless the PC is being held (load-use stall, cache freeze or a
   // running divide) and no redirect overrides the hold.
-  assign imem_addr = (freeze | (~redirect & (stallf | mdstall))) ? pcf : pcnextf;
+  assign imem_addr = (freeze | (~redirect & (stallf | estall | fstall))) ? pcf : pcnextf;
 
   adder #(.DATA_WIDTH(DATA_WIDTH)) u_pcadd4(
     .a        (pcf),
@@ -166,8 +187,8 @@ module datapath #(
   if_id #(.DATA_WIDTH(DATA_WIDTH)) u_if_id(
     .clk       (clk),
     .reset     (reset),
-    .clear     (flushd | redirect),
-    .enable    (redirect | (~stalld & ~freeze & ~mdstall)),
+    .clear     (flushd | redirect | fmiss),
+    .enable    (redirect | (~stalld & ~freeze & ~estall)),
     .instrf    (instrf),
     .pcf       (pcf),
     .pcplus4f  (pcplus4f),
@@ -176,7 +197,9 @@ module datapath #(
     .pcd       (pcd),
     .pcplus4d  (pcplus4d),
     .faultf    (ifault),
-    .faultd    (ifaultd)
+    .faultd    (ifaultd),
+    .pfaultf   (ipfault),
+    .pfaultd   (ipfaultd)
   );
 
   assign rs1d = instrd[19:15];
@@ -207,7 +230,10 @@ module datapath #(
     .clk        (clk),
     .reset      (reset),
     .clear      (flushe | redirect),
-    .enable     (redirect | (~freeze & ~mdstall)),
+    .enable     (redirect | (~freeze & ~estall)),
+    .refresh    (vmstall & ~freeze),
+    .rd1f       (srcaefor),
+    .rd2f       (writedatae),
     .instrd     (instrd),
     .instre     (instre),
     .rd1d       (rd1d),
@@ -266,6 +292,7 @@ module datapath #(
     .reset    (reset),
     .raddr    (immexte[11:0]),
     .rdata    (csrdatae),
+    .rdata_rmw (csrrmwe),
     .exists   (csr_exists_e),
     .readonly (csr_ro_e),
     .commit_m (commit_m),
@@ -277,25 +304,38 @@ module datapath #(
     .cause    (causem),
     .epc      (pcplus4m - PC_STEP),
     .tval     (xdatam),
-    .mret     (mret_now),
+    .mret     (mret_now & ~sret_m),
+    .sret     (mret_now & sret_m),
     .intr     (intm),
     .irq_software (irq_software),
     .irq_timer    (irq_timer),
     .irq_external (irq_external),
+    .irq_s_external (irq_s_external),
     .irq_valid    (irq_valid),
     .irq_code     (irq_code),
-    .priv_u       (priv_u),
+    .priv         (priv),
     .tw           (st_tw),
+    .tvm          (st_tvm),
+    .tsr          (st_tsr),
     .allowed      (csr_ok_e),
     .mtvec    (mtvec),
-    .mepc     (mepc)
+    .tvec     (tvec),
+    .mepc     (mepc),
+    .sepc     (sepc),
+    .satp     (satp),
+    .mprv     (mprv),
+    .mpp      (mpp),
+    .sum      (sum),
+    .mxr      (mxr),
+    .satp_wr  (satp_wr),
+    .mtime    (mtime)
   );
 
   // Value a CSR instruction writes: rs1 or the 5-bit immediate (funct3[2]),
   // written as is (csrrw), set into the old value (csrrs) or cleared from it (csrrc).
   assign csrsrce   = funct3e[2] ? {{(DATA_WIDTH-5){1'b0}}, rs1e} : srcaefor;
   assign csrwdatae = (funct3e[1:0] == 2'b01) ? csrsrce :
-                     (funct3e[1:0] == 2'b10) ? (csrdatae | csrsrce) : (csrdatae & ~csrsrce);
+                     (funct3e[1:0] == 2'b10) ? (csrrmwe | csrsrce) : (csrrmwe & ~csrsrce);
 
   // alusrcb: 00 rs2, 01 immediate, 10 PC target (auipc), 11 CSR value
   mux4 #(.DATA_WIDTH(DATA_WIDTH)) u_srcbmux(

@@ -93,7 +93,7 @@ t_ill3:
   .word 0x0009b503             // ld a0, 0(s3): no 64-bit loads
   TRAPPED 2, t_ill3, 13
 t_ill4:
-  .word 0x10200073             // sret: no supervisor mode yet
+  .word 0x00200073             // uret: no longer in the specification
   TRAPPED 2, t_ill4, 14
   CHECK a0, 0x55, 15
 

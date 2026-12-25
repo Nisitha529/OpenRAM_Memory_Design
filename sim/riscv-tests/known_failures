@@ -5,3 +5,4 @@
 rv32ui/ma_data      all       needs misaligned accesses in hardware; the core will trap on them instead (TRAP-3)
 rv32mi/breakpoint   all       needs debug triggers (tselect, tdata1/2): optional, not on the roadmap
 rv32mi/pmpaddr      all       needs physical memory protection (PMP): optional, not on the roadmap (OpenSBI runs without it)
+rv32ui+vm/ma_data   all       needs misaligned accesses in hardware (TRAP-3); under env/v the trap ends in a loop, on Spike as well

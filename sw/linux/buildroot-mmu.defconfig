@@ -1,0 +1,39 @@
+# Buildroot configuration for the SoC (milestone 6): OpenSBI in machine mode, Linux with virtual
+# memory (Sv32) in supervisor mode, BusyBox in user mode, in a RAM disk built into the kernel.
+# Based on Buildroot's qemu_riscv32_virt_defconfig. Changes, as for milestone 4
+# (buildroot.defconfig): RV32IMA without compressed instructions or floating point, uClibc-ng,
+# an initramfs instead of a virtio disk, no network, no QEMU for the host. OpenSBI is built for
+# the same ISA (it would otherwise use rv32imafdc). build.sh puts the path of linux-mmu.config in
+# place of @HERE@.
+BR2_riscv=y
+BR2_riscv_custom=y
+BR2_RISCV_ISA_RVM=y
+BR2_RISCV_ISA_RVA=y
+# BR2_RISCV_ISA_RVF is not set
+# BR2_RISCV_ISA_RVC is not set
+BR2_RISCV_32=y
+BR2_RISCV_USE_MMU=y
+BR2_RISCV_ABI_ILP32=y
+BR2_TOOLCHAIN_BUILDROOT_UCLIBC=y
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
+BR2_GLOBAL_PATCH_DIR="board/qemu/patches"
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
+BR2_TARGET_GENERIC_HOSTNAME="rv32soc"
+BR2_TARGET_GENERIC_ISSUE="Linux with virtual memory on the RV32IMA SoC (milestone 6)"
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.7"
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="@HERE@/linux-mmu.config"
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_INITRAMFS=y
+# BR2_TARGET_ROOTFS_TAR is not set
+# no network in the kernel: leave out the scripts that would start it
+# BR2_PACKAGE_IFUPDOWN_SCRIPTS is not set
+BR2_TARGET_OPENSBI=y
+BR2_TARGET_OPENSBI_CUSTOM_VERSION=y
+BR2_TARGET_OPENSBI_CUSTOM_VERSION_VALUE="1.6"
+BR2_TARGET_OPENSBI_PLAT="generic"
+# BR2_TARGET_OPENSBI_INSTALL_DYNAMIC_IMG is not set
+BR2_TARGET_OPENSBI_INSTALL_JUMP_IMG=y
+BR2_TARGET_OPENSBI_ADDITIONAL_VARIABLES="PLATFORM_RISCV_ISA=rv32ima_zicsr_zifencei PLATFORM_RISCV_ABI=ilp32"

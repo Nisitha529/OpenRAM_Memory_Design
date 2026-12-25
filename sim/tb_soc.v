@@ -25,7 +25,7 @@
 // not decoded, the testbench takes each character as it starts (tb_uart.v tests the pins).
 // Characters sent in loopback mode never reach the pin and are not printed.
 //
-// Parameters HART_ID, RESET_PC, MTVEC_RESET, EN_M, EN_A, EN_U and EN_TRACE go to the core (riscv_module.v);
+// Parameters HART_ID, RESET_PC, MTVEC_RESET, EN_M, EN_A, EN_U, EN_S and EN_TRACE go to the core (riscv_module.v);
 // sim/run.sh sets them with PARAMS="NAME=value ...".
 //
 // Programs may store up to 8 performance counters at 0x8003_ff10.. (printed as Perf[n]).
@@ -41,6 +41,7 @@ module tb_soc #(
   parameter EN_M = 1,
   parameter EN_A = 1,
   parameter EN_U = 1,
+  parameter EN_S = 1,
   parameter EN_TRACE = 0
 );
 
@@ -72,9 +73,13 @@ module tb_soc #(
   wire [3:0]  wmaskm;                      // store byte mask (sb / sh / sw)
   wire        uart_tx;
   reg         uart_rx = 1'b1;
-  // what the address map says about the memory-stage address
+  // what the address map says about the memory-stage address: the physical one (the core's
+  // pa_m; aluresultm is virtual once paging is on). A gate-level netlist has only aluresultm.
+  wire [31:0] paddrm;
+  wire        dreq_re_w, dreq_we_w;          // the core's data request, in every mode
+  wire [31:0] dreq_addr_w;
   wire        m_ram, m_rom, m_clint, m_plic, m_uart, m_accel, m_sys, m_dev;
-  addr_map u_mmap (.addr(aluresultm), .ram(m_ram), .rom(m_rom), .clint(m_clint), .plic(m_plic), .uart(m_uart),
+  addr_map u_mmap (.addr(paddrm), .ram(m_ram), .rom(m_rom), .clint(m_clint), .plic(m_plic), .uart(m_uart),
                    .accel(m_accel), .sysctl(m_sys), .dev(m_dev));
 
   // Trace port of the core (rtl/core/trace.v)
@@ -95,7 +100,10 @@ module tb_soc #(
 `ifdef IDEAL
   // ---------------- perfect memory ----------------
   // One memory for instructions and data: an instruction that was just stored can
-  // be fetched in the next cycle.
+  // be fetched in the next cycle. Data accesses come from the core's request port, like
+  // in the SoC: the request (dreq_*) is taken at a clock edge without freeze, the next
+  // cycle reads at its address and writes at the end, unless frozen. So the page-table
+  // walker's reads and the physical addresses reach the memory as they reach the caches.
   wire [31:0] pcf, instrf, readdatam;
   reg  [31:0] dmem [0:MEM_WORDS-1];
 
@@ -114,7 +122,7 @@ module tb_soc #(
 
   riscv_module
 `ifndef GL                                 // a gate-level netlist has no parameters
-  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_U(EN_U), .EN_TRACE(EN_TRACE))
+  #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_U(EN_U), .EN_S(EN_S), .EN_TRACE(EN_TRACE))
 `endif
   core (
     .clk(clk), .reset(rst),
@@ -122,9 +130,9 @@ module tb_soc #(
     .memwritem(memwritem), .aluresultm(aluresultm),
     .writedatam(writedatam), .wmaskm(wmaskm), .readdatam(readdatam),
     .freeze(freeze), .imem_addr(), .memreadm(memreadm),
-    .dreq_we(dreq_we), .dreq_re(dreq_re), .dreq_addr(dreq_addr), .dreq_wdata(dreq_wdata), .dreq_wmask()
+    .dreq_we(dreq_we), .dreq_re(dreq_re), .dreq_addr(dreq_addr), .dreq_wdata(dreq_wdata), .dreq_wmask(dreq_wmask)
 `ifndef GL
-    , .fencei(), .irq_software(clint_msip), .irq_timer(clint_mtip), .irq_external(plic_meip)
+    , .fencei(), .irq_software(clint_msip), .irq_timer(clint_mtip), .irq_external(plic_meip), .irq_s_external(plic_seip), .mtime(clint_mtime)
     , .ifault(~f_ram & ~f_rom), .daddr_mem(d_ram), .daddr_io(d_dev)
     , .trace_interrupt(trace_interrupt)
 `endif
@@ -139,6 +147,7 @@ module tb_soc #(
   // accelerator and SYSCTRL need the caches; here they read as 0.
   wire        dreq_we, dreq_re;
   wire [31:0] dreq_addr, dreq_wdata;
+  wire [3:0]  dreq_wmask;
   wire        f_ram, f_rom, d_ram, d_dev, d_accel, d_sys, d_rom;
   wire [5:0]  f_other;
   wire [2:0]  d_other;
@@ -146,24 +155,36 @@ module tb_soc #(
                    .accel(f_other[3]), .sysctl(f_other[4]), .dev(f_other[5]));
   addr_map u_dmap (.addr(dreq_addr), .ram(d_ram), .rom(d_rom), .clint(d_other[0]), .plic(d_other[1]), .uart(d_other[2]),
                    .accel(d_accel), .sysctl(d_sys), .dev(d_dev));
+  // the data request being served (taken at the last edge without freeze)
+  reg         q_we = 1'b0, q_ram = 1'b0, q_rom = 1'b0;
+  reg  [31:0] q_addr = 32'd0, q_wdata = 32'd0;
+  reg  [3:0]  q_wmask = 4'd0;
+  always @(posedge clk) if (rst) begin
+    q_we <= 1'b0; q_ram <= 1'b0; q_rom <= 1'b0;
+  end else if (!freeze) begin
+    q_we <= dreq_we; q_addr <= dreq_addr; q_wdata <= dreq_wdata; q_wmask <= dreq_wmask;
+    q_ram <= (dreq_we | dreq_re) & d_ram;
+    q_rom <= dreq_re & d_rom;
+  end
   // the boot ROM: read at once here, like the memory (fetch and load)
   wire [31:0] rom_f, rom_d;
   bootrom u_rom_f (.clk(clk), .faddr(10'd0), .fdata(), .daddr(pcf[11:2]), .ddata(rom_f));
-  bootrom u_rom_d (.clk(clk), .faddr(10'd0), .fdata(), .daddr(aluresultm[11:2]), .ddata(rom_d));
+  bootrom u_rom_d (.clk(clk), .faddr(10'd0), .fdata(), .daddr(q_addr[11:2]), .ddata(rom_d));
   wire        clint_msip, clint_mtip, plic_meip, plic_seip;
+  wire [63:0] clint_mtime;
   wire [31:0] dev_rdata;
   reg         rd_dev = 1'b0;                 // the last device read went to devices.v
   devices u_dev (
     .clk(clk), .reset(rst), .req((dreq_we | dreq_re) & d_dev & ~d_accel & ~d_sys & ~d_rom & ~freeze),
     .we(dreq_we), .addr(dreq_addr), .wdata(dreq_wdata), .rdata(dev_rdata), .accel_irq(1'b0),
-    .msip(clint_msip), .mtip(clint_mtip), .meip(plic_meip), .seip(plic_seip),
+    .msip(clint_msip), .mtip(clint_mtip), .meip(plic_meip), .seip(plic_seip), .mtime(clint_mtime),
     .uart_tx(uart_tx), .uart_rx(uart_rx)
   );
   always @(posedge clk) if ((dreq_we | dreq_re) && d_dev && !dreq_we && !freeze) rd_dev <= ~d_accel & ~d_sys & ~d_rom;
   assign instrf    = f_rom ? rom_f : dmem[pcf[MEM_BITS-1:2]];
-  assign readdatam = m_ram ? dmem[aluresultm[MEM_BITS-1:2]] : m_rom ? rom_d : (rd_dev ? dev_rdata : 32'd0);
-  always @(posedge clk) if (memwritem && m_ram)
-    dmem[aluresultm[MEM_BITS-1:2]] <= merge(dmem[aluresultm[MEM_BITS-1:2]], writedatam, wmaskm);
+  assign readdatam = q_ram ? dmem[q_addr[MEM_BITS-1:2]] : q_rom ? rom_d : (rd_dev ? dev_rdata : 32'd0);
+  always @(posedge clk) if (q_we && q_ram && !freeze)
+    dmem[q_addr[MEM_BITS-1:2]] <= merge(dmem[q_addr[MEM_BITS-1:2]], q_wdata, q_wmask);
   `define CORE core
   `define UART u_dev.u_uart
 `else
@@ -174,7 +195,7 @@ module tb_soc #(
   wire [20:0]  mem_addr;
   wire [255:0] mem_din, mem_dout;
 
-  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_U(EN_U), .EN_TRACE(EN_TRACE)) soc (
+  riscv_soc #(.HART_ID(HART_ID), .RESET_PC(RESET_PC), .MTVEC_RESET(MTVEC_RESET), .EN_M(EN_M), .EN_A(EN_A), .EN_U(EN_U), .EN_S(EN_S), .EN_TRACE(EN_TRACE)) soc (
     .clk(clk), .rst(rst),
     .l1d_flush(l1d_flush), .l2_flush(l2_flush),
     .l1d_busy(l1d_busy), .l2_busy(l2_busy),
@@ -210,6 +231,16 @@ module tb_soc #(
   assign trace_store_data = soc.trace_store_data;
   `define CORE soc.core
   `define UART soc.u_dev.u_uart
+`endif
+`ifdef GL
+  assign paddrm = aluresultm;
+`else
+  assign paddrm = `CORE.pa_m;
+`endif
+  assign dreq_re_w   = `CORE.dreq_re;
+  assign dreq_we_w   = `CORE.dreq_we;
+  assign dreq_addr_w = `CORE.dreq_addr;
+`ifndef IDEAL
 
   // ---- statistics: every request an L1 sends to L2 is an L1 miss, etc. ----
   integer l1i_miss = 0, l1d_miss = 0, l1d_wb = 0, l2_miss = 0, l2_wb = 0, dma_rd = 0, dma_wr = 0;
@@ -239,10 +270,27 @@ module tb_soc #(
       shadow[{soc.u_arb.x_addr[MEM_BITS-5:0], dw[1:0]}] <= soc.u_arb.x_din[dw*32 +: 32];
 `endif
 
+  // ---- no data request may go where nothing is (rule 3: a faulting access never leaves the
+  // core; the page-table walker checks its entry addresses too). An L1D-only path would not
+  // notice such a request, so the testbench does.
+  wire dreq_ram, dreq_dev;
+  addr_map u_qmap (.addr(dreq_addr_w), .ram(dreq_ram), .rom(), .clint(), .plic(), .uart(), .accel(), .sysctl(), .dev(dreq_dev));
+  reg  empty_req = 1'b0;
+  always @(posedge clk) if (!rst && !freeze && (dreq_re_w | dreq_we_w) && !dreq_ram && !dreq_dev && !empty_req) begin
+    empty_req <= 1'b1;
+    $display("EMPTY   : a data request to %h, where nothing is (cycle %0d)", dreq_addr_w, cycles);
+  end
+
   // ---- trace file ----
   // The format of Spike's logs, so that both can be read side by side:
   //   core   0: 3 <pc> (<instruction>) x<rd> <value> mem <address> <stored value>
-  // with one "mem" for a load or a store, and two for an amo*.w: the read, then the write
+  // with one "mem" for a load or a store, and two for an amo*.w: the read, then the write.
+  // An access that did not go to RAM (a device or the boot ROM; its physical address told)
+  // ends with " io": Spike has plain memory or its own ROM there, so compare_trace.py does
+  // not compare what it read. The mark is taken from the memory stage at the same edge as
+  // the trace module takes its record.
+  reg io_w = 1'b0;
+  always @(posedge clk) if (!freeze) io_w <= (memreadm | memwritem) & ~m_ram;
   //   core   0: exception trap_<name>, epc <pc>    and the next line:  tval <value>
   // The last record is the store to tohost.
   integer        trace_fd = 0;
@@ -280,6 +328,9 @@ module tb_soc #(
         4'd8:  $fwrite(trace_fd, "user_ecall");
         4'd9:  $fwrite(trace_fd, "supervisor_ecall");
         4'd11: $fwrite(trace_fd, "machine_ecall");
+        4'd12: $fwrite(trace_fd, "instruction_page_fault");
+        4'd13: $fwrite(trace_fd, "load_page_fault");
+        4'd15: $fwrite(trace_fd, "store_page_fault");
         default: $fwrite(trace_fd, "cause_%0d", trace_cause);
       endcase
       $fdisplay(trace_fd, ", epc 0x%08h", trace_pc);
@@ -300,6 +351,7 @@ module tb_soc #(
           4'b1000: $fwrite(trace_fd, " 0x%02h", trace_store_data[31:24]);
           default: $fwrite(trace_fd, " bad byte mask %b", trace_mask);
         endcase
+      if ((trace_load || trace_store) && io_w) $fwrite(trace_fd, " io");
       $fdisplay(trace_fd, "");
       if (trace_store && trace_addr == TOHOST) trace_end <= 1;
     end
@@ -391,8 +443,8 @@ module tb_soc #(
   // ---- watch committed stores: keep the shadow memory, catch tohost ----
   always @(posedge clk) if (!rst && memwritem && !freeze && !done) begin
     if (m_ram)                                                        // not a device
-      shadow[aluresultm[MEM_BITS-1:2]] <= merge(shadow[aluresultm[MEM_BITS-1:2]], writedatam, wmaskm);
-    if (aluresultm == TOHOST) begin
+      shadow[paddrm[MEM_BITS-1:2]] <= merge(shadow[paddrm[MEM_BITS-1:2]], writedatam, wmaskm);
+    if (paddrm == TOHOST) begin
       done   <= 1;
       result <= writedatam;
     end
@@ -458,6 +510,7 @@ module tb_soc #(
       $display("INTERRUPT: an enabled interrupt waited %0d cycles (more than 8)", irq_wait_max);
       errors = errors + 1;
     end
+    if (empty_req) errors = errors + 1;
 
 `ifndef IDEAL
     $display("L1I misses: %0d | L1D misses: %0d, writes to L2: %0d | L2 misses: %0d, write-backs: %0d",

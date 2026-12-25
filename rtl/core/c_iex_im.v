@@ -17,6 +17,8 @@ module c_iex_im(
   input             sce,
   input       [4:0] funct5e,  // which amo
   input             fenceie,  // fence.i
+  input             srete,
+  input             sfencee,
   input             inte,     // the trap is an interrupt (rule 4)
   output reg        regwritem,
   output reg        memwritem,
@@ -32,6 +34,8 @@ module c_iex_im(
   output reg        scm,
   output reg  [4:0] funct5m,
   output reg        fenceim,
+  output reg        sretm,
+  output reg        sfencem,
   output reg        intm
 );
 
@@ -51,6 +55,8 @@ module c_iex_im(
       scm         <= 0;
       funct5m     <= 0;
       fenceim     <= 0;
+      sretm       <= 0;
+      sfencem     <= 0;
       intm        <= 0;
     end
     else if (enable && clear) begin
@@ -68,6 +74,8 @@ module c_iex_im(
       scm         <= 0;
       funct5m     <= 0;
       fenceim     <= 0;
+      sretm       <= 0;
+      sfencem     <= 0;
       intm        <= 0;
     end
     else if (enable) begin
@@ -85,6 +93,8 @@ module c_iex_im(
       scm         <= sce;
       funct5m     <= funct5e;
       fenceim     <= fenceie;
+      sretm       <= srete;
+      sfencem     <= sfencee;
       intm        <= inte;
     end
   end

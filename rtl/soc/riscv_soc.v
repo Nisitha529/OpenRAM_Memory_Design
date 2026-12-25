@@ -63,7 +63,7 @@ module riscv_soc #(
   parameter [31:0] MTVEC_RESET = 32'h8000_0000,
   parameter EN_M = 1,
   parameter EN_A = 1,
-  parameter EN_S = 0,
+  parameter EN_S = 1,
   parameter EN_U = 1,
   parameter EN_TRACE = 0
 ) (
@@ -109,6 +109,7 @@ module riscv_soc #(
   wire        freeze;
   wire        fencei;
   wire        clint_msip, clint_mtip, plic_meip, plic_seip;
+  wire [63:0] clint_mtime;
   wire        f_ram, f_rom, d_ram, d_dev;  // address map: fetch and data addresses
   // Trace port of the core. It stays inside the chip; testbenches read these wires.
   wire        trace_valid, trace_trap, trace_interrupt, trace_load, trace_store;
@@ -155,6 +156,8 @@ module riscv_soc #(
     , .irq_software (clint_msip)
     , .irq_timer (clint_mtip)
     , .irq_external (plic_meip)
+    , .irq_s_external (plic_seip)
+    , .mtime (clint_mtime)
     , .ifault    (~f_ram & ~f_rom) // instructions only from RAM and the boot ROM
     , .daddr_mem (d_ram)
     , .daddr_io  (d_dev)
@@ -179,21 +182,28 @@ module riscv_soc #(
 `endif
 
   // ---------------- address decode ----------------
-  // dreq_* is the access entering the memory stage at the next edge;
-  // aluresultm is the address of the access in the memory stage now; pcf the fetch.
-  wire d_accel, d_sys, d_clint, d_plic, d_uart, d_rom, m_ram;
-  wire [5:0] f_other;                  // the other outputs of the fetch and memory-stage maps
-  wire [6:0] m_other;
+  // dreq_* is the data access served in the next cycle (a physical address); pcf the fetch.
+  wire d_accel, d_sys, d_clint, d_plic, d_uart, d_rom;
+  wire [5:0] f_other;                  // the other outputs of the fetch map
   addr_map u_fmap (.addr(pcf), .ram(f_ram), .rom(f_rom), .clint(f_other[0]), .plic(f_other[1]),
                    .uart(f_other[2]), .accel(f_other[3]), .sysctl(f_other[4]), .dev(f_other[5]));
   addr_map u_dmap (.addr(dreq_addr), .ram(d_ram), .rom(d_rom), .clint(d_clint), .plic(d_plic), .uart(d_uart),
                    .accel(d_accel), .sysctl(d_sys), .dev(d_dev));
-  addr_map u_mmap (.addr(aluresultm), .ram(m_ram), .rom(m_other[6]), .clint(m_other[0]), .plic(m_other[1]),
-                   .uart(m_other[2]), .accel(m_other[3]), .sysctl(m_other[4]), .dev(m_other[5]));
-  wire unused_map  = &{1'b0, f_other, m_other, d_clint, d_plic, d_uart};
+  wire unused_map  = &{1'b0, f_other, d_clint, d_plic, d_uart, aluresultm, memreadm, memwritem};
   wire dreq_mem    = dreq_we | dreq_re;
   wire dreq_mmio   = d_dev;
-  wire mem_is_mmio = ~m_ram;          // a memory-stage access goes to RAM or a device
+  // The data access served now is the request taken at the last edge without freeze: the
+  // memory stage's own load or store (or an atomic's step), or a read of the core's
+  // page-table walker, which runs while the memory stage is empty. Its address was
+  // physical when it was requested; the memory stage's aluresultm may be virtual.
+  reg  q_mem, q_ram, q_we;
+  always @(posedge clk)
+    if (rst_sync) begin
+      q_mem <= 1'b0; q_ram <= 1'b0; q_we <= 1'b0;
+    end else if (!freeze) begin
+      q_mem <= dreq_mem; q_ram <= d_ram; q_we <= dreq_we;
+    end
+  wire mem_is_mmio = ~q_ram;          // the access served now goes to RAM or a device
 
   // ---------------- boot ROM and L1 instruction cache ----------------
   // A fetch from the boot ROM does not use the L1I: the ROM gives the word one cycle after
@@ -288,12 +298,12 @@ module riscv_soc #(
   // another reason (usually an instruction fetch). With a write-through L1D every repeat
   // would go on to the L2 and, having priority there, keep the fetch waiting for ever.
   reg  store_done;
-  wire store_m = memwritem & ~mem_is_mmio;
+  wire store_m = q_mem & q_we & ~mem_is_mmio;
   always @(posedge clk)
     if (rst_sync || !freeze)     store_done <= 1'b0;
     else if (store_m && d_valid) store_done <= 1'b1;
   assign store_answered = freeze & store_m & (d_valid | store_done);
-  assign freeze = ~i_valid | ((memreadm | memwritem) & ~mem_is_mmio & ~d_valid & ~(store_m & store_done)) |
+  assign freeze = ~i_valid | (q_mem & ~mem_is_mmio & ~d_valid & ~(store_m & store_done)) |
                   acc_rd_wait;
 
   // ---------------- memory-mapped devices ----------------
@@ -364,11 +374,11 @@ module riscv_soc #(
     .msip      (clint_msip),
     .mtip      (clint_mtip),
     .meip      (plic_meip),
-    .seip      (plic_seip),            // supervisor mode: milestone 5
+    .seip      (plic_seip),            // supervisor external interrupt
+    .mtime     (clint_mtime),          // the core's time CSR
     .uart_tx   (uart_tx),
     .uart_rx   (uart_rx)
   );
-  wire unused_seip = &{1'b0, plic_seip};
 
   // ---------------- SYSCTRL: cycle counter and L1D maintenance ----------------
   // Invalidate: wait until the L1D has finished its last access, reset it (it clears its

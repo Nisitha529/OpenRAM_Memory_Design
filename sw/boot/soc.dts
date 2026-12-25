@@ -22,10 +22,10 @@
 			reg = <0>;
 			status = "okay";
 			compatible = "riscv";
-			riscv,isa = "rv32ima_zicsr_zifencei";
+			riscv,isa = "rv32ima_zicntr_zicsr_zifencei";
 			riscv,isa-base = "rv32i";
-			riscv,isa-extensions = "i", "m", "a", "zicsr", "zifencei";
-			mmu-type = "riscv,none";
+			riscv,isa-extensions = "i", "m", "a", "zicntr", "zicsr", "zifencei";
+			mmu-type = "riscv,sv32";
 
 			interrupt-controller {
 				#address-cells = <0>;

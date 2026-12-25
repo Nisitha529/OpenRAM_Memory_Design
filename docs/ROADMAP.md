@@ -74,8 +74,8 @@ interrupts every few hundred cycles. It has machine and user mode, no supervisor
 | 2 | Traps, the machine-mode registers, and `ecall`, `ebreak`, `mret`, `wfi` | ISA-2, ISA-3, TRAP-1 to 4, PRIV-3 | 1 | **Done** (2026-12-18). `rv32mi` passes except the two tests of optional features. |
 | 3 | Atomics, interrupts, `fence.i` | ISA-4, ISA-5, TRAP-6 | 2 | **Done**: atomics (2026-12-21), `fence.i` (2026-12-22), interrupts (2026-12-23). `rv32ua` and `fence_i` pass on the real caches, and `rv32ui`, `rv32um` and `rv32ua` pass while a timer interrupts. |
 | 4 | Access faults and user mode | TRAP-7, PRIV-1 | 3, 4 | **Done** (2026-12-23). Access faults: `test_fault` matches Spike, and the core is proven unchanged when everything is memory. User mode: `test_user` matches Spike (`--priv=mu`), and the official suites still pass. |
-| 5 | Supervisor mode and Sv32 virtual memory | ISA-7, PRIV-2 to 4, VM-1 to 9 | 5 | To do |
-| 6 | `misa` and `time` as OpenSBI expects them | PRIV-5, PRIV-6 | 6 | To do. `misa` already follows the `EN_*` parameters, so it will be right once A, S and U are built. |
+| 5 | Supervisor mode and Sv32 virtual memory | ISA-7, PRIV-2 to 4, VM-1 to 9 | 5 | **Done** (2026-12-25): `rv32si` and the virtual-memory versions of `rv32ui/um/ua` pass, the same as Spike; plan and results in [milestone5_supervisor_vm.md](milestone5_supervisor_vm.md) |
+| 6 | `misa` and `time` as OpenSBI expects them | PRIV-5, PRIV-6 | 6 | **Done** (2026-12-25): `time` and `timeh` read the CLINT's `mtime`; also `mstatush`, and a fix to how `csrs`/`csrc` treat `mip.SEIP` ([milestone6_full_linux.md](milestone6_full_linux.md)) |
 | 7 | Out-of-order | OOO-1 to 6 | 10 | To do |
 
 ### 3.2 Memory and caches
@@ -91,8 +91,8 @@ empty it after an accelerator job.
 | 1 | Make the L1D write-through, and stop the SoC from re-sending a store that is already finished | basis for steps 2, 4 and 6 | 2 | **Done** (2026-12-22) |
 | 2 | Empty the L1I for `fence.i`, with a pulse on its reset | ISA-5 | 2 | **Done** (2026-12-22) |
 | 3 | 64 MB of RAM at `0x8000_0000`. Everything below it is an uncached device or a fault. | MEM-1, MEM-3, TRAP-7 | 3 | **Done** (2026-12-23). The caches' tags grew by 8 bits; the OpenRAM tag macros were rebuilt (0.35 µm: DRC 0, LVS match). The testbench models 256 KB by default and all 64 MB on request. |
-| 4 | Translate addresses before the caches. The page-table walker reads through the L2. | VM-6, VM-7, VM-9 | 5 | To do |
-| 5 | Larger caches: 4 KB for each L1 and 64 KB for the L2 | MEM-4 | 6 | Works in an experiment |
+| 4 | Translate addresses before the caches. The page-table walker reads through the L1D (write-through, so it sees every store) | VM-6, VM-7, VM-9 | 5 | **Done** (2026-12-25), with milestone 5 |
+| 5 | Larger caches: 4 KB for each L1 and 64 KB for the L2 | MEM-4 | 6 | Proposed for simulation only ([larger_caches_proposal.md](larger_caches_proposal.md)): Linux waits for a cache in 57 % of its cycles |
 | 6 | Hardware empties the L1D when an accelerator job ends, and `fence` makes sure earlier stores have arrived | MEM-2, ISA-6 | 9 | Emptying works in an experiment |
 | 7 | A handshake on each cache port, and an L1D that keeps working during a miss | OOO-6 | 10 | To do |
 
@@ -150,7 +150,7 @@ patch for Rust on 32-bit RISC-V is written, but no kernel has been built with it
 | 1 | The patched 32-bit kernel with Rust, in QEMU | 7 | Nothing from the hardware. QEMU must be installed. |
 | 2 | A bare-metal Rust program: console, typed input, RAM test | 3 | **Done** (2026-12-23): `sim/run.sh rust full` |
 | 3 | Linux without virtual memory | 4 | **Done** (2026-12-24): `sw/linux/` (Buildroot, Linux 6.18.7, BusyBox), `sim/run.sh linux` reaches a shell |
-| 4 | OpenSBI, full Linux and BusyBox | 6 | Virtual memory |
+| 4 | OpenSBI, full Linux and BusyBox | 6 | **Done** (2026-12-25): `sw/linux/build.sh mmu`, `sim/run.sh linux-mmu 10` reaches a shell ten times in a row |
 | 5 | The Rust driver, copying data and polling | 8 | Steps 1 and 4 |
 | 6 | The Rust driver with interrupts and DMA | 9 | Coherent DMA, accelerator interrupt |
 
@@ -169,14 +169,14 @@ stalls, the real caches, and the last two again with a timer interrupt.
 | 2 | The official RISC-V tests in `sim/` | 1 | **Done** (2026-12-16). The machine-mode suite `rv32mi` joined with traps (2026-12-18). |
 | 3 | Compare every finished instruction with the Spike simulator, through the trace port | 1 onwards | **Done** for milestones 1 and 2: `sim/run.sh spike`, and `sim/run.sh random` for random programs (2026-12-20). With interrupts (2026-12-23), Spike takes none: the comparison checks that each one came between two instructions and skips the core's handler. |
 | 4 | A timer interrupt every few hundred cycles during the tests, plus random stalls | 2 | **Done** (2026-12-23): the official suites with a timer interrupt every 150 to 405 cycles, and half of the random programs every 200 to 711 |
-| 5 | A dedicated Verilator program with a console and a memory loader, for booting Linux | 3, 4 | **Done** (2026-12-23): `sim/harness/`, `sim/run.sh harness`. 1.95 million cycles per second with an empty stand-in for the accelerator (1.1 million with the real one, `ACCEL=1`). |
+| 5 | A dedicated Verilator program with a console and a memory loader, for booting Linux | 3, 4 | **Done** (2026-12-23): `sim/harness/`, `sim/run.sh harness`. 1.95 million cycles per second with an empty stand-in for the accelerator (1.1 million with the real one, `ACCEL=1`); 1.24 million since the TLBs (milestone 5). |
 | 6 | Compare the out-of-order core with the in-order core | 10 | To do |
 
 | Simulation | Clock cycles per second |
 |---|---|
 | Whole SoC in Icarus | 16,400 |
 | Whole SoC in Verilator, with today's testbench | about 1.25 million |
-| Whole SoC in Verilator, with the dedicated program (step 5) | 1.95 million, measured (without the accelerator; 1.1 million with it) |
+| Whole SoC in Verilator, with the dedicated program (step 5) | 1.24 million, measured since milestone 5 (1.95 million before the TLBs; without the accelerator) |
 
 At these speeds a Linux boot should take minutes.
 
@@ -224,12 +224,13 @@ map (RAM at `0x8000_0000`, the UART and the PLIC), so the chip must be built fro
 
 ## 5. Start here
 
-Milestones 1 to 4 are finished (2026-12-24): Linux without virtual memory boots on the SoC to a shell. These three jobs
-do not depend on each other:
+Milestones 1 to 6 are finished (2026-12-25): OpenSBI and Linux with virtual memory boot on the SoC to a shell ten
+times in a row (goal G1). These jobs do not depend on each other:
 
-1. **Hardware:** milestone 5. Supervisor mode with trap delegation (core step 5), Sv32 address translation in front of
-   the caches with a page-table walker that reads through the L2 (memory step 4), until `rv32si` and the
-   virtual-memory versions of `rv32ui`, `rv32um` and `rv32ua` pass.
+1. **Software:** milestone 7, Rust in the kernel, planned in [milestone7_rust_kernel.md](milestone7_rust_kernel.md):
+   an LLVM toolchain, the patched kernel, a Rust sample module on the SoC.
+2. **Memory:** larger caches for simulation ([larger_caches_proposal.md](larger_caches_proposal.md)), waiting for a
+   decision.
 2. **Software:** the patched kernel with Rust (milestone 7). The kernel build of `sw/linux/` is the base; it can run on
    the dedicated Verilator program instead of QEMU, which is not installed.
 3. **Chip:** tag the last version before milestone 3 and start the OpenLane run one night.

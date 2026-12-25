@@ -17,6 +17,8 @@ module c_id_iex(
   input              scd,
   input       [4:0]  funct5d,    // which amo
   input              fenceid,    // fence.i
+  input              sretd,      // sret (with mretd)
+  input              sfenced,    // sfence.vma
   input       [2:0]  funct3d,    // branch type in decode
   input              regwrited,
   input              memwrited,
@@ -48,6 +50,8 @@ module c_id_iex(
   output reg         sce,
   output reg  [4:0]  funct5e,
   output reg         fenceie,
+  output reg         srete,
+  output reg         sfencee,
   output reg  [2:0]  funct3e     // branch type in execute
 );
 
@@ -75,6 +79,8 @@ module c_id_iex(
       sce          <= 0;
       funct5e      <= 0;
       fenceie      <= 0;
+      srete        <= 0;
+      sfencee      <= 0;
       funct3e      <= 0;
     end
     else if (enable && clear) begin
@@ -100,6 +106,8 @@ module c_id_iex(
       sce          <= 0;
       funct5e      <= 0;
       fenceie      <= 0;
+      srete        <= 0;
+      sfencee      <= 0;
       funct3e      <= 0;
     end
     else if (enable) begin
@@ -125,6 +133,8 @@ module c_id_iex(
       sce          <= scd;
       funct5e      <= funct5d;
       fenceie      <= fenceid;
+      srete        <= sretd;
+      sfencee      <= sfenced;
       funct3e      <= funct3d;
     end
   end

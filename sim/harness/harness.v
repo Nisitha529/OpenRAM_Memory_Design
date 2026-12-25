@@ -7,7 +7,9 @@
 //   uart_div               the UART's divisor, so typed characters go in at its rate
 //   uart_listen            the receive interrupt is on (IER bit 0) and the receive FIFO is
 //                          empty: the next typed character can go in
-//   store / store_addr / store_data   a store the core commits now (for tohost)
+//   store / store_addr / store_data   a store the core commits now (for tohost; the physical address)
+//   dbg_pc / dbg_priv      the core's fetch PC (virtual) and its mode, for --sample
+//   dbg_trap ...           a trap taken now: cause, interrupt, epc, tval, for --traps
 module harness (
   input          clk,
   input          rst,
@@ -25,7 +27,16 @@ module harness (
   output         uart_listen,
   output         store,
   output [31:0]  store_addr,
-  output [31:0]  store_data
+  output [31:0]  store_data,
+  output [31:0]  dbg_pc,
+  output [1:0]   dbg_priv,
+  output         dbg_trap,
+  output [3:0]   dbg_cause,
+  output         dbg_int,
+  output [31:0]  dbg_epc,
+  output [31:0]  dbg_tval,
+  output         dbg_frozen,   // the pipeline waits for a cache (for the statistics)
+  output         dbg_retire    // an instruction finishes now
 );
   wire l1d_busy, l2_busy;
   riscv_soc soc (
@@ -40,7 +51,16 @@ module harness (
   assign uart_div   = {soc.u_dev.u_uart.dlm, soc.u_dev.u_uart.dll};
   assign uart_listen = soc.u_dev.u_uart.ier[0] & (soc.u_dev.u_uart.rx_cnt == 5'd0) & ~soc.u_dev.u_uart.rx_busy;
   assign store      = soc.memwritem & ~soc.freeze;
-  assign store_addr = soc.aluresultm;
+  assign store_addr = soc.core.pa_m;
+  assign dbg_pc     = soc.core.v_pcf;
+  assign dbg_priv   = soc.core.priv;
+  assign dbg_trap   = soc.core.trap_now;
+  assign dbg_cause  = soc.core.causem;
+  assign dbg_int    = soc.core.intm;
+  assign dbg_epc    = soc.core.datapath_01.pcplus4m - 32'd4;
+  assign dbg_tval   = soc.core.datapath_01.xdatam;
+  assign dbg_frozen = soc.freeze;
+  assign dbg_retire = soc.core.retire;
   assign store_data = soc.writedatam;
   wire unused = &{1'b0, l1d_busy, l2_busy};
 endmodule

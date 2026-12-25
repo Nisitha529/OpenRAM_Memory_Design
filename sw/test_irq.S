@@ -1,7 +1,7 @@
 // test_irq.S - interrupts (TRAP-6) and the CLINT (SOC-1).
 //
 //   1  CLINT registers: mtimecmp after reset, writing and reading back, mtime counts,
-//      msip
+//      msip; the time and timeh CSRs read mtime
 //   2  mip shows MSIP and MTIP; with mstatus.MIE = 0 nothing is taken
 //   3  setting MIE while a timer interrupt is pending: taken on the very next
 //      instruction, with mcause, mepc, mtval and mstatus (MPIE = 1, MIE = 0) as the
@@ -83,6 +83,21 @@ _start:
   sw   a1, 0(t2)
   lw   a0, 0(t2)
   CHECK a0, 1, 6
+  li   a1, 0x40000000
+  csrw mcycle, a1                // the cycle counter far from mtime: time must follow mtime
+  lw   a1, 0(t1)                 // time and timeh read mtime (PRIV-6)
+  csrr a2, time
+  lw   a3, 0(t1)
+  sub  a4, a2, a1
+  CHECK_RANGE a4, 1, 400, 44     // after the first load ...
+  sub  a4, a3, a2
+  CHECK_RANGE a4, 1, 400, 45     // ... and before the second
+  csrr a2, timeh
+  lw   a3, 4(t1)
+  CHECKR a2, a3, 46
+  li   a2, 0                     // these depend on the clock
+  li   a3, 0
+  li   a4, 0
 
   // ---- 2. mip; nothing is taken while MIE = 0 ----
   nop

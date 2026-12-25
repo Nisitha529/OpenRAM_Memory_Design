@@ -12,6 +12,14 @@
 //     --send-after PROMPT TEXT   once the console has printed PROMPT, type TEXT ("\n" = Enter).
 //                        May be repeated: the pairs are used in order, each prompt counted from
 //                        the previous one, e.g. --send-after "login:" "root\n" --send-after "# " "ls\n"
+//     --sample N         every N cycles, print the fetch PC and the mode to standard error (to see
+//                        where long-running software spends its time)
+//     --traps C          from cycle C on, print every trap (cause, epc, tval, the mode it came
+//                        from) to standard error, at most 100000 of them
+//     --latency N        the memory stalls N cycles for each line (default 4)
+//     --jitter N --seed S  ... plus 0 to N-1 cycles more for each line, from a random sequence that
+//                        S starts: the same speed on average, but interrupts land elsewhere, so
+//                        repeated boots take different paths
 //     --quiet            no statistics at the end
 //
 // The SoC starts in its boot ROM at 0x1000, which jumps to 0x8000_0000 with a0 = hart ID and
@@ -34,7 +42,9 @@
 #include <unistd.h>
 
 static const uint32_t RAM_BASE = 0x80000000u, RAM_BYTES = 64u << 20, TOHOST = 0x8003ff00u;
-static const int LATENCY = 4;            // cycles the memory stalls for one line (as models/dram.v)
+static int LATENCY = 4;                  // cycles the memory stalls for one line (as models/dram.v)
+static int JITTER = 0;                   // ... plus 0 .. JITTER-1 more, from a fixed random sequence
+static uint32_t SEED = 1;
 static std::vector<uint32_t> ram(RAM_BYTES / 4);
 
 static bool load(uint32_t addr, const char* file) {
@@ -71,7 +81,8 @@ static void restore_tty() { if (raw_tty) tcsetattr(0, TCSANOW, &saved_tty); }
 
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
-  uint64_t max_cycles = 0;
+  uint64_t max_cycles = 0, sample = 0, traps_from = 0, traps_shown = 0, frozen = 0, retired = 0;
+  bool watch_traps = false;
   bool quiet = false, from_terminal = false;
   std::string stop_on, recent;              // the console's last characters, to look for stop_on
   std::vector<std::pair<std::string, std::string>> sends;   // --send-after
@@ -93,6 +104,17 @@ int main(int argc, char** argv) {
         while ((c = fgetc(in)) != EOF) typed.push_back((uint8_t)c);
         fclose(in);
       }
+    } else if (a == "--traps" && i + 1 < argc) {
+      traps_from = strtoull(argv[++i], nullptr, 0);
+      watch_traps = true;
+    } else if (a == "--jitter" && i + 1 < argc) {
+      JITTER = atoi(argv[++i]);
+    } else if (a == "--seed" && i + 1 < argc) {
+      SEED = (uint32_t)strtoul(argv[++i], nullptr, 0) | 1;
+    } else if (a == "--latency" && i + 1 < argc) {
+      LATENCY = atoi(argv[++i]);
+    } else if (a == "--sample" && i + 1 < argc) {
+      sample = strtoull(argv[++i], nullptr, 0);
     } else if (a == "--max-cycles" && i + 1 < argc) {
       max_cycles = strtoull(argv[++i], nullptr, 0);
     } else if (a == "--send-after" && i + 2 < argc) {
@@ -170,6 +192,16 @@ int main(int argc, char** argv) {
         }
       }
     }
+    if (watch_traps && top->dbg_trap && cycle >= traps_from && traps_shown < 100000) {
+      traps_shown++;
+      fprintf(stderr, "[trap] cycle %llu %s %u epc %08x tval %08x from %c\n", (unsigned long long)cycle,
+              top->dbg_int ? "irq" : "exc", top->dbg_cause, top->dbg_epc, top->dbg_tval, "US?M"[top->dbg_priv & 3]);
+    }
+    frozen += top->dbg_frozen;
+    retired += top->dbg_retire;
+    if (sample && cycle % sample == 0)
+      fprintf(stderr, "[sample] cycle %llu pc %08x mode %c\n", (unsigned long long)cycle, top->dbg_pc,
+              "US?M"[top->dbg_priv & 3]);
     if (!top->rst && top->store && top->store_addr == TOHOST) {
       result = top->store_data;
       done = true;
@@ -186,6 +218,10 @@ int main(int argc, char** argv) {
       for (int w = 0; w < 8; w++) top->mem_dout[w] = p[w];
       top->mem_stall = 1;
       stall_left = LATENCY;
+      if (JITTER > 0) {                        // xorshift
+        SEED ^= SEED << 13; SEED ^= SEED >> 17; SEED ^= SEED << 5;
+        stall_left += SEED % JITTER;
+      }
     } else if (stall_left > 0 && --stall_left == 0) {
       top->mem_stall = 0;
     }
@@ -230,6 +266,9 @@ int main(int argc, char** argv) {
                                 : "FAIL (tohost != 1)") : "stopped: cycle limit",
             (unsigned long long)cycle, s, cycle / s / 1e6);
     if (done && result != 1) fprintf(stderr, "tohost = %u (check %u)\n", result, result >> 1);
+    if (cycle)
+      fprintf(stderr, "%llu instructions (%.2f cycles each); %.1f%% of the cycles waited for a cache\n",
+              (unsigned long long)retired, retired ? (double)cycle / retired : 0.0, 100.0 * frozen / cycle);
   }
   top->final();
   delete top;

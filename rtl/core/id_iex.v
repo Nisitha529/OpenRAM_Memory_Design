@@ -5,6 +5,9 @@ module id_iex #(
   input             reset,
   input             clear,
   input             enable,   // CACHE: low while a cache miss freezes the pipeline
+  input             refresh,  // execute holds (not frozen) while older instructions drain:
+  input      [DATA_WIDTH-1:0] rd1f,  // take its forwarded operands, which would
+  input      [DATA_WIDTH-1:0] rd2f,  // otherwise disappear with them
   input      [DATA_WIDTH-1:0] rd1d,
   input      [DATA_WIDTH-1:0] rd2d,
   input      [DATA_WIDTH-1:0] pcd,
@@ -60,6 +63,10 @@ module id_iex #(
         pcplus4e  <= pcplus4d;
         instre    <= instrd;
       end
+    end
+    else if (refresh) begin
+      rd1e      <= rd1f;
+      rd2e      <= rd2f;
     end
   end
 

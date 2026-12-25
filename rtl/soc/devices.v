@@ -24,6 +24,7 @@ module devices (
   output            mtip,          // ... timer interrupt (CLINT)
   output            meip,          // ... external interrupt, machine mode (PLIC context 0)
   output            seip,          // ... supervisor mode (PLIC context 1)
+  output     [63:0] mtime,         // the CLINT's mtime, for the core's time CSR
   output            uart_tx,
   input             uart_rx
 );
@@ -47,7 +48,8 @@ module devices (
     .raddr (addr[15:0]),
     .rdata (clint_rdata),
     .msip  (msip),
-    .mtip  (mtip)
+    .mtip  (mtip),
+    .mtime_o (mtime)
   );
 
   plic #(.NSRC(2), .NCTX(2), .PRIO_BITS(3)) u_plic (

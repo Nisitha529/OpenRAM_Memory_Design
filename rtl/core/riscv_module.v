@@ -20,6 +20,13 @@
   There, machine CSRs, mret, and wfi while mstatus.TW = 1 are illegal, cycle and instret
   need their mcounteren bit, ecall has cause 8, and machine interrupts are always enabled.
 
+  Supervisor mode (EN_S, milestone 5 step 5a; no paging yet): mret with MPP = 01 enters
+  it, sret returns to the mode in SPP. Traps from S or U whose bit is set in medeleg or
+  mideleg go to stvec with sepc, scause, stval. irq_s_external is the PLIC's supervisor
+  context (SEIP); machine mode raises SSIP and STIP in mip. sret commits like mret (the
+  controller's sret_m picks sepc), sfence.vma like a CSR write (a refetch; sfence_now will
+  empty the TLBs). See csr.v and docs/milestone5_supervisor_vm.md.
+
   Traps (docs/core_roadmap_proposal.md, section 4): illegal instructions, ecall,
   ebreak, misaligned loads, stores and jump targets, and bad CSR accesses trap to
   mtvec. Faults are found by the end of execute and taken at the memory stage,
@@ -69,12 +76,14 @@
     MTVEC_RESET   trap handler address until software writes mtvec
     EN_M          multiply and divide; 0 removes the unit, and its instructions
                   are then illegal
+    TLB_ENTRIES   EN_S: entries of each TLB, data and instructions (mmu.v)
     EN_TRACE      1 builds the trace port (trace.v): one record on trace_* for every
                   instruction that finishes or traps. With 0 the ports read zero
     EN_A          atomics; 0 removes them in the same way
     EN_U          user mode (milestone 4): mret, ecall and the CSRs follow the current
                   mode (csr.v, controller.v); 0 leaves only machine mode
-    EN_S          supervisor mode: not built yet, must be 0
+    EN_S          supervisor mode (milestone 5): delegation, sret, sfence.vma, the
+                  supervisor CSRs; needs EN_U
     DATA_WIDTH    register and address width: must be 32. The trap logic, pipeline
                   registers, register file, muxes and immediates follow it. A
                   64-bit core also needs a 64-bit muldiv, atomic, load_extend
@@ -90,9 +99,10 @@ module riscv_module #(
   parameter [DATA_WIDTH-1:0] MTVEC_RESET = {DATA_WIDTH{1'b0}},
   parameter EN_M = 1,
   parameter EN_A = 1,
-  parameter EN_S = 0,
+  parameter EN_S = 1,
   parameter EN_U = 1,
-  parameter EN_TRACE = 0
+  parameter EN_TRACE = 0,
+  parameter TLB_ENTRIES = 8     // EN_S: entries of each TLB, data and instructions (mmu.v)
 ) (
   input  clk,
   input  reset,
@@ -117,6 +127,8 @@ module riscv_module #(
   input         irq_software,
   input         irq_timer,
   input         irq_external,
+  input         irq_s_external,   // the interrupt controller's supervisor context (SEIP)
+  input  [63:0] mtime,            // the CLINT's mtime: the time CSR reads it (EN_S, PRIV-6)
   // what the SoC's address map says (access faults)
   input         ifault,
   input         daddr_mem,
@@ -145,8 +157,8 @@ module riscv_module #(
   if (DATA_WIDTH != 32) begin : g_check_width
     ERROR_riscv_module_DATA_WIDTH_must_be_32 stop ();
   end
-  if (EN_S != 0) begin : g_check_s
-    ERROR_riscv_module_EN_S_supervisor_mode_is_not_built_yet stop ();
+  if (EN_S != 0 && EN_U == 0) begin : g_check_s
+    ERROR_riscv_module_EN_S_needs_EN_U stop ();
   end
   if (RESET_PC[1:0] != 2'b00) begin : g_check_reset_pc
     ERROR_riscv_module_RESET_PC_must_be_a_multiple_of_4 stop ();
@@ -181,10 +193,23 @@ module riscv_module #(
   wire [2:0]  funct3e, funct3w;
   wire        mule, dive, mdstall;   // M extension
   wire        validd, misal_e, tgtmis_e, csr_exists_e, csr_ro_e;   // traps
-  wire        csr_ok_e, priv_u, st_tw;                             // user mode
+  wire        csr_ok_e, st_tw, st_tvm, st_tsr, sret_m, sfence_now; // privilege modes
+  wire [1:0]  priv;
+  // address translation (EN_S, mmu.v): the data access in execute goes to the SoC as
+  // pa_e, the one in the memory stage as pa_m; aluresulte/m stay virtual (trace, mtval).
+  // The fetch address v_imem and the fetch PC v_pcf are virtual; the ports imem_addr and
+  // pcf carry their physical addresses.
+  wire [DATA_WIDTH-1:0] v_pcf, v_imem;
+  wire        fmiss, f_ipf, f_iaf;                                  // the fetch at pcf
+  wire [DATA_WIDTH-1:0] satp, pa_e, pa_m;
+  wire        mprv, sum, mxr, satp_wr;
+  wire [1:0]  mpp;
+  wire        vm_req, vm_store, vmstall, vm_miss, vm_pfault, vm_afault;
+  wire        w_sel, w_req;                                         // the walker's reads
+  wire [DATA_WIDTH-1:0] w_addr;
   wire        exc_e, redirect, trap_m, mret_m, commit_m, retire, csr_we, trap_now, mret_now;
   wire [2:0]  tvalsel_e;
-  wire        ifaultd;
+  wire        ifaultd, ipfaultd;
   wire [3:0]  causem;
   wire        intm, irq_e, irq_valid;   // interrupts
   wire [3:0]  irq_code;
@@ -210,7 +235,7 @@ module riscv_module #(
       .funct5m     (funct5m),
       .readm       (core_memreadm),
       .writem      (core_memwritem),
-      .addrm       (aluresultm),
+      .addrm       (pa_m),
       .storem      (core_writedatam),
       .resultm     (core_readdatam),
       .busy        (atomic_busy),
@@ -236,11 +261,101 @@ module riscv_module #(
   // execute-stage access (it moves to memory stage at the next edge). While
   // frozen nothing moves, so keep asking for the memory-stage access instead.
   // An atomic that needs another step asks for its store, or for nothing.
-  assign dreq_we    = freeze ? memwritem  : atomic_busy ? atomic_store : memwritee;
-  assign dreq_re    = freeze ? memreadm   : atomic_busy ? 1'b0         : memreade;
-  assign dreq_addr  = hold   ? aluresultm : aluresulte;
+  // The page-table walker (EN_S) uses the same port: its reads go out while execute waits.
+  assign dreq_we    = w_sel ? 1'b0   : freeze ? memwritem : atomic_busy ? atomic_store : memwritee;
+  assign dreq_re    = w_sel ? w_req  : freeze ? memreadm  : atomic_busy ? 1'b0         : memreade;
+  assign dreq_addr  = w_sel ? w_addr : hold   ? pa_m      : pa_e;
   assign dreq_wdata = hold   ? writedatam : storedatae;
   assign dreq_wmask = hold   ? wmaskm     : wmaske;
+
+  // Address translation (Sv32) for loads, stores, atomics and instruction fetches. Machine
+  // mode translates data only with MPRV = 1, in the mode in MPP, and never its fetches. Both
+  // TLBs are emptied when sfence.vma or a satp write commits; a redirect ends a walk.
+  // The fetch registers say what became of the fetch now at pcf (its address was sent in the
+  // last cycle that did not hold): f_ok, it went out, at the physical address f_pa (the pcf
+  // port, for the SoC's decode); f_ipf / f_iaf, it faults; neither, it missed, and fetch
+  // repeats it (fmiss) while decode gets bubbles. A missing or faulting fetch sends the last
+  // good physical address again, so the instruction cache only ever sees real ones.
+  // The fetch sent in a redirect cycle (trap, mret, sret, CSR write, fence.i, sfence.vma) was
+  // translated with the mode, satp and TLB of before, which change at that very edge. While
+  // paging is on or being turned on, it counts as a miss and goes out again one cycle later.
+  generate
+  if (EN_S != 0) begin : g_mmu
+    wire [1:0] vm_priv = (priv == 2'b11 && mprv) ? mpp : priv;
+    reg  [DATA_WIDTH-1:0] pa_m_q, f_pa;
+    reg                   f_ok, f_pf, f_af;
+    wire [DATA_WIDTH-1:0] ipa;
+    wire                  iok, ipf, iaf;
+    wire                  stale = redirect & (satp[31] | satp_wr);
+    mmu #(.DTLB_ENTRIES(TLB_ENTRIES), .ITLB_ENTRIES(TLB_ENTRIES)) u_mmu (
+      .clk       (clk),
+      .reset     (reset),
+      .freeze    (freeze),
+      .hold      (hold),
+      .kill      (redirect),
+      .flush     (sfence_now | satp_wr),
+      .satp_mode (satp[31]),
+      .satp_ppn  (satp[21:0]),
+      .req       (vm_req),
+      .store     (vm_store),
+      .va        (aluresulte),
+      .priv      (vm_priv),
+      .sum       (sum),
+      .mxr       (mxr),
+      .pa        (pa_e),
+      .miss      (vm_miss),
+      .pfault    (vm_pfault),
+      .afault    (vm_afault),
+      .iva       (v_imem),
+      .ipriv     (priv),
+      .ipa       (ipa),
+      .iok       (iok),
+      .ipfault   (ipf),
+      .iafault   (iaf),
+      .wsel      (w_sel),
+      .wreq      (w_req),
+      .waddr     (w_addr),
+      .waddr_mem (daddr_mem),
+      .rdata     (readdatam)
+    );
+    assign imem_addr = iok ? ipa : f_pa;
+    always @(posedge clk or posedge reset)
+      if (reset) begin
+        pa_m_q <= {DATA_WIDTH{1'b0}};
+        f_pa   <= RESET_PC;
+        f_ok   <= 1'b1;
+        f_pf   <= 1'b0;
+        f_af   <= 1'b0;
+      end else if (!hold) begin
+        pa_m_q <= pa_e;                         // moves with the execute -> memory register
+        f_pa   <= imem_addr;
+        f_ok   <= (iok | ipf | iaf) & ~stale;
+        f_pf   <= ipf & ~stale;
+        f_af   <= iaf & ~stale;
+      end
+    assign pa_m  = pa_m_q;
+    assign pcf   = f_pa;
+    assign fmiss = ~f_ok;
+    assign f_ipf = f_pf;
+    assign f_iaf = f_af;
+    wire unused_satp = &{1'b0, satp[30:22], v_pcf};   // address-space IDs read 0
+  end else begin : g_no_mmu
+    assign pa_e      = aluresulte;
+    assign pa_m      = aluresultm;
+    assign imem_addr = v_imem;
+    assign pcf       = v_pcf;
+    assign fmiss     = 1'b0;
+    assign f_ipf     = 1'b0;
+    assign f_iaf     = 1'b0;
+    assign vm_miss   = 1'b0;
+    assign vm_pfault = 1'b0;
+    assign vm_afault = 1'b0;
+    assign w_sel     = 1'b0;
+    assign w_req     = 1'b0;
+    assign w_addr    = {DATA_WIDTH{1'b0}};
+    wire unused_vm = &{1'b0, satp, mprv, sum, mxr, satp_wr, mpp, vm_req, vm_store, sfence_now};
+  end
+  endgenerate
 
   controller #(
     .DATA_WIDTH    (DATA_WIDTH),
@@ -253,6 +368,7 @@ module riscv_module #(
     .instr         (instrd),
     .validd        (validd),
     .ifaultd       (ifaultd),
+    .ipfaultd      (ipfaultd),
     .daddr_mem     (daddr_mem),
     .daddr_io      (daddr_io),
     .misal_e       (misal_e),
@@ -260,8 +376,11 @@ module riscv_module #(
     .csr_exists_e  (csr_exists_e),
     .csr_ro_e      (csr_ro_e),
     .csr_ok_e      (csr_ok_e),
-    .priv_u        (priv_u),
+    .priv          (priv),
     .st_tw         (st_tw),
+    .st_tvm        (st_tvm),
+    .st_tsr        (st_tsr),
+    .sret_m        (sret_m),
     .irq_valid     (irq_valid),
     .irq_code      (irq_code),
     .irq_e         (irq_e),
@@ -305,7 +424,14 @@ module riscv_module #(
     .lrm           (lrm),
     .scm           (scm),
     .funct5m       (funct5m),
-    .fencei_now    (fencei)
+    .fencei_now    (fencei),
+    .sfence_now    (sfence_now),
+    .vm_miss       (vm_miss),
+    .vm_pfault     (vm_pfault),
+    .vm_afault     (vm_afault),
+    .vm_req        (vm_req),
+    .vm_store      (vm_store),
+    .vmstall       (vmstall)
   );
 
   hazardunit hazardunit_01 (
@@ -354,15 +480,26 @@ module riscv_module #(
     .mule          (mule),
     .dive          (dive),
     .mdstall       (mdstall),
+    .vmstall       (vmstall),
+    .satp          (satp),
+    .mprv          (mprv),
+    .mpp           (mpp),
+    .sum           (sum),
+    .mxr           (mxr),
+    .satp_wr       (satp_wr),
     .validd        (validd),
     .ifaultd       (ifaultd),
+    .ipfaultd      (ipfaultd),
     .misal_e       (misal_e),
     .tgtmis_e      (tgtmis_e),
     .csr_exists_e  (csr_exists_e),
     .csr_ro_e      (csr_ro_e),
     .csr_ok_e      (csr_ok_e),
-    .priv_u        (priv_u),
+    .priv          (priv),
     .st_tw         (st_tw),
+    .st_tvm        (st_tvm),
+    .st_tsr        (st_tsr),
+    .sret_m        (sret_m),
     .irq_valid     (irq_valid),
     .irq_code      (irq_code),
     .irq_e         (irq_e),
@@ -381,12 +518,16 @@ module riscv_module #(
     .eqe           (eqe),
     .lte           (lte),
     .ltue          (ltue),
-    .pcf           (pcf),
+    .pcf           (v_pcf),
     .instrf        (instrf),
-    .ifault        (ifault),
+    .ifault        (ifault | f_iaf),
+    .ipfault       (f_ipf),
+    .fmiss         (fmiss),
     .irq_software  (irq_software),
     .irq_timer     (irq_timer),
     .irq_external  (irq_external),
+    .irq_s_external (irq_s_external),
+    .mtime          (mtime),
     .instrd        (instrd),
     .aluresultm    (aluresultm),
     .writedatam    (core_writedatam),
@@ -406,7 +547,7 @@ module riscv_module #(
     .flushd        (flushd),
     .flushe        (flushe),
     .freeze        (hold),
-    .imem_addr     (imem_addr),
+    .imem_addr     (v_imem),
     .aluresulte    (aluresulte),
     .storedatae    (storedatae),
     .wmaske        (wmaske),

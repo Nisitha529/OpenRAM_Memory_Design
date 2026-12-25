@@ -22,10 +22,12 @@ module clint (
   input      [15:0] raddr,
   output reg [31:0] rdata,
   output reg        msip,      // machine software interrupt
-  output reg        mtip       // machine timer interrupt
+  output reg        mtip,      // machine timer interrupt
+  output     [63:0] mtime_o    // mtime, for the core's time CSR (PRIV-6)
 );
 
   reg [63:0] mtime, mtimecmp;
+  assign mtime_o = mtime;
 
   always @(*) begin
     case (raddr)

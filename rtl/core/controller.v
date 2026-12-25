@@ -9,6 +9,7 @@ module controller #(
   input  [31:0] instr,         // decode stage
   input         validd,        // decode holds a fetched instruction (not a bubble)
   input         ifaultd,       // ... fetched from an address with nothing behind it
+  input         ipfaultd,      // ... or its fetch had a page fault (cause 12; before cause 1)
   input         eqe,           // branch comparator (execute stage)
   input         lte,
   input         ltue,
@@ -21,14 +22,23 @@ module controller #(
   input         csr_exists_e,  // the CSR address names a CSR that exists
   input         csr_ro_e,      // ... in the read-only range
   input         csr_ok_e,      // ... and the current mode may use it (csr.v)
-  input         priv_u,        // the core runs in user mode (csr.v)
+  input  [1:0]  priv,          // the mode now: 11 machine, 01 supervisor, 00 user (csr.v)
   input         st_tw,         // mstatus.TW
+  input         st_tvm,        // mstatus.TVM
+  input         st_tsr,        // mstatus.TSR
   input         daddr_mem,     // the SoC: memory is at the execute stage's data address
   input         daddr_io,      // ... or a device (loads and stores, no atomics); neither:
                                // nothing is there. Read only while execute can move on,
                                // when dreq_addr is that address (riscv_module.v)
   input         irq_valid,     // an enabled interrupt is pending (csr.v)
   input  [3:0]  irq_code,      // ... and its cause
+  // address translation of the execute stage's access (dmmu.v, EN_S)
+  input         vm_miss,       // it waits for the page-table walker
+  input         vm_pfault,     // page fault (cause 13 for a load or lr.w, 15 for the others)
+  input         vm_afault,     // access fault found by the translation (cause 5 or 7)
+  output        vm_req,        // execute holds a load, store or atomic to translate
+  output        vm_store,      // ... that writes
+  output        vmstall,       // execute waits for its translation: hold it, bubble into memory
   output        mule,          // M extension: multiply in execute
   output        dive,          // M extension: divide / remainder in execute
   output        resultsrce0,
@@ -66,7 +76,9 @@ module controller #(
   output        retire,        // an instruction commits now (instret)
   output        csr_we,        // a CSR write commits now
   output        trap_now,      // a trap is taken now
-  output        mret_now       // an mret is taken now
+  output        mret_now,      // an mret or sret is taken now
+  output        sret_m,        // ... it is an sret
+  output        sfence_now     // an sfence.vma commits now (the TLBs are emptied)
 );
 
   // ---------------- decode ----------------
@@ -95,6 +107,8 @@ module controller #(
   wire       amoe, lre, sce;  // atomics in execute
   wire [4:0] funct5e;
   wire       fenceie, fenceim;  // fence.i in execute, memory stage
+  wire       srete, sretm;      // sret (travels with mrete / mretm)
+  wire       sfencee, sfencem;  // sfence.vma
 
   maindec #(.EN_A(EN_A)) md (
     .op         (op),
@@ -138,7 +152,8 @@ module controller #(
   wire       base7    = (funct7 == 7'b0000000);
   wire       alt7     = (funct7 == 7'b0100000);                  // sub, sra
   wire       muldiv7  = (funct7 == 7'b0000001) && HAS_M;
-  wire       sfencevma = HAS_S && (funct7 == 7'b0001001) && (instr[11:7] == 5'd0);
+  wire       sfencevma = HAS_S && (op == OP_SYSTEM) && (funct3 == 3'b000) &&
+                         (funct7 == 7'b0001001) && (instr[11:7] == 5'd0);
   // Atomics: the operation is in the top five bits; lr has no second operand
   reg amo_op;
   always @(*) begin
@@ -180,17 +195,27 @@ module controller #(
 
   wire ecalld  = (instr == ECALL);
   wire ebreakd = (instr == EBREAK);
-  wire mretd   = validd && (instr == MRET);
+  // sret travels as a return like mret, with a flag that picks sepc and the supervisor state
+  wire mretd   = validd && (instr == MRET || (HAS_S && instr == SRET));
+  wire sretd   = validd && HAS_S && (instr == SRET);
   // An instruction fetched from an address with nothing behind it (instruction access
   // fault, cause 1) is garbage: that goes before everything its bits might say.
-  // User mode: mret is illegal there, and so is wfi while mstatus.TW = 1 (as on Spike;
-  // wfi always finishes at once here). ecall from user mode has cause 8. The mode seen
-  // here is the current one: a trap, mret or CSR write that changes it makes the core
-  // fetch again, so the instructions behind it are decoded in the new mode.
-  wire privbad = priv_u && ((instr == MRET) || (instr == WFI && st_tw));
-  wire excd    = validd && (ifaultd || !legal || privbad || ecalld || ebreakd);
-  wire [3:0] caused = ifaultd ? 4'd1 : (!legal || privbad) ? 4'd2 : ebreakd ? 4'd3 :
-                      priv_u ? 4'd8 : 4'd11;
+  // The mode seen here is the current one: a trap, mret, sret or CSR write that changes it
+  // makes the core fetch again, so the instructions behind it are decoded in the new mode.
+  // Supervisor mode (EN_S): mret is illegal outside machine mode; sret in user mode, or in
+  // supervisor mode while TSR = 1; sfence.vma in user mode, or in supervisor mode while
+  // TVM = 1; wfi in user mode, and below machine mode while TW = 1 (as Spike does). ecall
+  // has cause 8 (user), 9 (supervisor) or 11 (machine).
+  wire in_m    = (priv == 2'b11);
+  wire in_s    = (priv == 2'b01);
+  wire in_u    = (priv == 2'b00);
+  wire privbad = ((instr == MRET) && !in_m) ||
+                 (HAS_S && (instr == SRET) && (in_u || (in_s && st_tsr))) ||
+                 ((instr == WFI) && ((in_u && HAS_S) || (!in_m && st_tw))) ||
+                 (sfencevma && (in_u || (in_s && st_tvm)));
+  wire excd    = validd && (ipfaultd || ifaultd || !legal || privbad || ecalld || ebreakd);
+  wire [3:0] caused = ipfaultd ? 4'd12 : ifaultd ? 4'd1 : (!legal || privbad) ? 4'd2 : ebreakd ? 4'd3 :
+                      in_u ? 4'd8 : in_s ? 4'd9 : 4'd11;
   // CSR instructions: csrrw / csrrwi always write; the others only if rs1 / uimm != 0
   wire csrd    = validd && legal && (op == OP_SYSTEM) && (funct3 != 3'b000);
   wire csrwrd  = csrd && ((funct3[1:0] == 2'b01) || (instr[19:15] != 5'd0));
@@ -203,6 +228,7 @@ module controller #(
   wire scd     = atomd && (instr[31:27] == 5'b00011);
   wire amod    = atomd && !lrd && !scd;
   wire fenceid = okd && (op == 7'b0001111) && (funct3 == 3'b001);
+  wire sfenced = okd && sfencevma;
 
   // M extension: funct3[2] = 0 multiply (mul mulh mulhsu mulhu),
   //              funct3[2] = 1 divide   (div divu rem remu).
@@ -218,13 +244,13 @@ module controller #(
     .clk         (clk),
     .reset       (reset),
     .clear       (flushe | redirect),
-    .enable      (redirect | (~freeze & ~mdstall)),
+    .enable      (redirect | (~freeze & ~mdstall & ~vmstall)),
     .jalrd       (okd && op == 7'b1100111),
     .divd        (okd && divd),
     .validd      (validd),
     .excd        (excd),
     .caused      (caused),
-    .ifaultd     (validd && ifaultd),
+    .ifaultd     (validd && (ifaultd || ipfaultd)),   // mtval = PC
     .mretd       (mretd),
     .csrd        (csrd),
     .csrwrd      (csrwrd),
@@ -233,6 +259,8 @@ module controller #(
     .scd         (scd),
     .funct5d     (instr[31:27]),
     .fenceid     (fenceid),
+    .sretd       (sretd),
+    .sfenced     (sfenced),
     .funct3d     (funct3),
     .regwrited   (okd && regwrited && (op != OP_SYSTEM || csrd)),
     .memwrited   (okd && memwrited),
@@ -264,6 +292,8 @@ module controller #(
     .sce         (sce),
     .funct5e     (funct5e),
     .fenceie     (fenceie),
+    .srete       (srete),
+    .sfencee     (sfencee),
     .funct3e     (funct3e)
   );
 
@@ -303,8 +333,17 @@ module controller #(
   // misalignment instead, as Spike does.
   wire atome   = amoe | lre | sce;
   wire daddrok = daddr_mem | (daddr_io & ~atome);
-  wire ldacc   = loade & ~amoe & ~misal_e & ~daddrok;                  // cause 5
-  wire stacc   = (memwritee_raw | amoe | sce) & ~misal_e & ~daddrok;   // cause 7
+  // Translation (EN_S): an aligned access that traps for no other reason is translated.
+  // While it waits for the walker, daddr_* belong to the walker's address, not to it. A
+  // page fault comes before an access fault, as on Spike.
+  assign vm_store = memwritee_raw | amoe | sce;
+  assign vm_req   = (loade | vm_store) & ~misal_e & ~irq_e;
+  assign vmstall  = vm_miss & ~redirect;
+  wire ldpf    = vm_pfault & ~vm_store;                                // cause 13
+  wire stpf    = vm_pfault & vm_store;                                 // cause 15
+  wire pa_ok   = ~vm_miss & ~vm_pfault;                                // the address is physical
+  wire ldacc   = loade & ~amoe & ~misal_e & pa_ok & (vm_afault | ~daddrok);   // cause 5
+  wire stacc   = vm_store & ~misal_e & pa_ok & (vm_afault | ~daddrok);        // cause 7
   // Rule 4: an interrupt is taken on the instruction in execute. It turns into a trap
   // that has not done anything: its memory request is blocked like any other trap's, so
   // a device is never accessed halfway, and the instruction in the memory stage always
@@ -312,27 +351,30 @@ module controller #(
   // cancelled (rule 6). Not while the memory stage redirects: then this instruction is
   // dropped anyway, and right after a CSR write or a trap the interrupt state may change.
   assign irq_e = irq_valid & valide & ~redirect;
-  assign exc_e = exce_d | ldmis | stmis | ldacc | stacc | jmpmis | csrbad | irq_e;
-  // (ldmis, ldacc, stacc and stmis exclude each other; with none of them it is 6, as before)
+  assign exc_e = exce_d | ldmis | stmis | ldpf | stpf | ldacc | stacc | jmpmis | csrbad | irq_e;
+  // (ldmis, ldpf, stpf, ldacc, stacc and stmis exclude each other; with none of them it is 6, as before)
   wire [3:0] cause_e = irq_e ? irq_code : exce_d ? causee : csrbad ? 4'd2 : jmpmis ? 4'd0 :
-                       ldmis ? 4'd4 : ldacc ? 4'd5 : stacc ? 4'd7 : 4'd6;
+                       ldmis ? 4'd4 : ldpf ? 4'd13 : stpf ? 4'd15 : ldacc ? 4'd5 : stacc ? 4'd7 : 4'd6;
+  // mtval in the same order as the cause: a decode trap wins over csrbad, which an
+  // instruction fetched from nowhere (its bits are garbage) can also raise in user mode
   assign tvalsel_e = irq_e                                    ? 3'b000 :
-                     (exce_d && causee == 4'd2) || csrbad ? 3'b001 :
-                     (exce_d && ifaulte)                  ? 3'b100 :
+                     exce_d                               ? ((causee == 4'd2) ? 3'b001 :
+                                                             ifaulte ? 3'b100 : 3'b000) :
+                     csrbad                              ? 3'b001 :
                      jmpmis                              ? 3'b011 :
-                     (ldmis | stmis | ldacc | stacc)     ? 3'b010 : 3'b000;
+                     (ldmis | stmis | ldpf | stpf | ldacc | stacc) ? 3'b010 : 3'b000;
 
   // Rule 3: a request leaves execute only if this instruction does not trap and
   // nothing older is being committed with a redirect in this very cycle.
-  assign memreade  = loade & ~exc_e & ~redirect;
-  assign memwritee = memwritee_raw & ~exc_e & ~redirect;
+  assign memreade  = loade & ~exc_e & ~redirect & ~vmstall;
+  assign memwritee = memwritee_raw & ~exc_e & ~redirect & ~vmstall;
 
   // While a divide runs, execute holds it and the memory stage gets bubbles. A
   // redirect drops whatever is in execute.
   c_iex_im pipreg_e_to_m (
     .clk         (clk),
     .reset       (reset),
-    .clear       (mdstall | redirect),
+    .clear       (mdstall | vmstall | redirect),
     .enable      (~freeze),
     .regwritee   (regwritee & ~exc_e),
     .memwritee   (memwritee_raw & ~exc_e),
@@ -348,6 +390,8 @@ module controller #(
     .sce         (sce & ~exc_e),
     .funct5e     (funct5e),
     .fenceie     (fenceie & ~exc_e),
+    .srete       (srete & ~exc_e),
+    .sfencee     (sfencee & ~exc_e),
     .inte        (irq_e),
     .regwritem   (regwritem),
     .memwritem   (memwritem),
@@ -363,6 +407,8 @@ module controller #(
     .scm         (scm),
     .funct5m     (funct5m),
     .fenceim     (fenceim),
+    .sretm       (sretm),
+    .sfencem     (sfencem),
     .intm        (intm)
   );
 
@@ -376,12 +422,14 @@ module controller #(
   assign trap_m   = validm & excm;
   assign mret_m   = validm & mretm;
   assign commit_m = validm & ~excm;
-  assign redirect = ~freeze & (trap_m | mret_m | (validm & (csrwm | fenceim)));
+  assign redirect = ~freeze & (trap_m | mret_m | (validm & (csrwm | fenceim | sfencem)));
   assign fencei_now = ~freeze & validm & fenceim;
   assign retire   = ~freeze & commit_m;
   assign csr_we   = ~freeze & validm & csrwm;
   assign trap_now = ~freeze & trap_m;
   assign mret_now = ~freeze & mret_m;
+  assign sret_m   = sretm;
+  assign sfence_now = ~freeze & validm & sfencem;
 
   c_im_iw pipreg_m_to_w (
     .clk         (clk),

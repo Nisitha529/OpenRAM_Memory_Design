@@ -185,11 +185,15 @@ for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
 SoC from its boot ROM, with the off-chip memory and the console in C++: `--load ADDR FILE` puts files into memory, what
 the UART sends goes to the terminal, and what you type (`--input -`, or a file) goes in on the UART's rx pin at its bit
 rate. A store to `tohost` ends the run. It has an empty stand-in for the accelerator (`sim/harness/accel_stub.v`),
-because the real one's 64 multipliers are evaluated in every cycle: about 1.95 million cycles per second, against 1.1
-million with the real accelerator (`ACCEL=1 sim/run.sh harness ...`, needed from milestone 8 on). Verilator's
+because the real one's 64 multipliers are evaluated in every cycle: about 1.24 million cycles per second since the
+TLBs came in (1.95 million before), against 1.1 million with the real accelerator before them (`ACCEL=1 sim/run.sh harness ...`, needed from milestone 8 on). Verilator's
 multithreaded mode is slower for a design this small. `sim/run.sh all` boots the quick Rust program on it, and
-`sim/run.sh linux` boots Linux to a shell (milestone 4; `sw/linux/` builds the kernel with Buildroot). It also takes
-`--send-after PROMPT TEXT` (type TEXT once the console shows PROMPT) and `--stop-on TEXT`.
+`sim/run.sh linux` boots Linux to a shell (milestone 4; `sw/linux/` builds the kernel with Buildroot), and
+`sim/run.sh linux-mmu [n]` boots OpenSBI and Linux with virtual memory n times (milestone 6). It also takes
+`--send-after PROMPT TEXT` (type TEXT once the console shows PROMPT), `--stop-on TEXT`, `--latency N` (memory
+cycles per line, so that repeated boots take different paths), and for finding where software spends its time
+`--sample N` (the PC and mode every N cycles) and `--traps C` (every trap after cycle C). At the end it reports how
+many of the cycles waited for a cache.
 
 **Two simulators, one testbench.** `SIM=icarus` or `SIM=verilator` picks one for `ideal`,
 `cached` and `all`. Both run `sim/tb_soc.v` and give the same output and cycle counts on
@@ -230,17 +234,20 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `test_bytes` (`lb lh lbu lhu sb sh`: every offset, forwarding, partial-line misses and evictions, 3 KB byte and half-word loops) | PASS, 104681 cycles | PASS, 107937 cycles |
 | `test_muldiv` (all 8 M-extension instructions on 13 operand pairs incl. divide by zero and −2³¹ / −1; results used at once by ALU, branch, store, load address, `jalr`; dependent chains; 200-iteration loop over an 800-byte array) | PASS, 37043 cycles | PASS, 38274 cycles |
 | `test_csr` (`mhartid`, a CSR read right after it is written, `cycle` ranges and a write to `mcycle`, exact `instret` differences across a taken branch, load-use and multiply bubbles and a divide) | PASS, 265 cycles | PASS, 520 cycles |
-| `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1535 cycles | PASS, 2402 cycles |
+| `test_trap` (`ecall`, `ebreak`, illegal instructions and CSR accesses, misaligned loads, stores and jump targets with their `mcause`/`mepc`/`mtval`; the store, multiply or divide behind a trap has no effect; the instruction in front of it finishes; a cancelled divide runs again; `mstatus` across trap and `mret`; a new `mtvec` used at once; `instret` skips the trapping instruction) | PASS, 1538 cycles | PASS, 2405 cycles |
 | `test_fencei` (code written with `sw`, `sh` and `sb`, then `fence.i`, then run: a new routine, one already in the L1I, the instruction right after the `fence.i`, a loop that patches its routine 50 times, `fence.i` behind a trap and in a trap handler) | PASS, 1369 cycles | PASS, 4016 cycles |
 | `test_atomic` (all 9 `amo*.w` on operands where signed, unsigned and overflow differ; results, addresses and operands forwarded; 16 lines that collide in the caches; `lr.w`/`sc.w` with and without a reservation, across stores and traps; misaligned atomics; atomics behind a trap) | PASS, 3536 cycles | PASS, 4975 cycles |
-| `test_irq` (the CLINT's registers and `mip`; an interrupt taken on the very next instruction once enabled, with `mcause`, `mepc`, `mtval` and `mstatus`; an interrupt on an illegal instruction, then the exception; masking by `mie`; software interrupt, and its priority over the timer; a counting loop, divides, `amoadd.w` and an `lr.w`/`sc.w` loop interrupted about 100 times in all, every result exact; no interrupt inside a `csrci`…`csrsi` range; `wfi`; in user mode a machine interrupt is taken although MIE = 0) | PASS, 33598 cycles | PASS, 35005 cycles |
+| `test_irq` (the CLINT's registers and `mip`; an interrupt taken on the very next instruction once enabled, with `mcause`, `mepc`, `mtval` and `mstatus`; an interrupt on an illegal instruction, then the exception; masking by `mie`; software interrupt, and its priority over the timer; a counting loop, divides, `amoadd.w` and an `lr.w`/`sc.w` loop interrupted about 100 times in all, every result exact; no interrupt inside a `csrci`…`csrsi` range; `wfi`; in user mode a machine interrupt is taken although MIE = 0; `time` and `timeh` follow the CLINT's `mtime`) | PASS, 33625 cycles | PASS, 35061 cycles |
 | `test_fault` (access faults: loads, stores and atomics to empty addresses all over the map, with their cause and `mtval`, no register written and nothing stored, not even at the RAM word with the same low address bits; misaligned and empty; the edges of RAM; a device still works; rule 3 for a faulting load and a faulting store; a jump to an empty address, and code at the end of RAM running into the empty space behind it) | PASS, 1202 cycles | PASS, 2023 cycles |
-| `test_devices` (UART registers, printing, loopback where every read takes exactly one character; PLIC registers; receiving by interrupt through the PLIC as a machine external interrupt; masking by threshold and priority, a claim that changes nothing; the transmit-empty interrupt; atomics on devices fault; no instructions from a device) | PASS, 3025 cycles | PASS, 3521 cycles |
-| `test_user` (user mode: `misa`, the MPP, MPRV and TW fields, `mcounteren`; `mret` into user mode; `ecall` from it (cause 8); machine CSRs illegal there; `cycle` and `instret` only with their `mcounteren` bit; `mret` illegal and `wfi` illegal with TW = 1; misaligned, access-fault, illegal and `ebreak` traps from user mode; back to machine mode, MPRV cleared by an `mret` into user mode) | PASS, 1099 cycles | PASS, 1760 cycles |
+| `test_devices` (UART registers, printing, loopback where every read takes exactly one character; PLIC registers; receiving by interrupt through the PLIC as a machine external interrupt; masking by threshold and priority, a claim that changes nothing; the PLIC's supervisor context raising the supervisor external interrupt, claimed and completed there; the transmit-empty interrupt; atomics on devices fault; no instructions from a device) | PASS, 3264 cycles | PASS, 3812 cycles |
+| `test_user` (user mode: `misa`, the MPP, MPRV and TW fields, `mcounteren`; `mret` into user mode; `ecall` from it (cause 8); machine CSRs illegal there; `cycle` and `instret` only with their bits in `mcounteren` and `scounteren`; `mret` and `wfi` illegal; misaligned, access-fault, illegal and `ebreak` traps from user mode; back to machine mode, MPRV cleared by an `mret` into user mode) | PASS, 1032 cycles | PASS, 1689 cycles |
+| `test_super` (supervisor mode, milestone 5: which bits of `medeleg`, `mideleg`, `mie`, `sie`, `sip` and `sstatus` exist; the supervisor CSRs and `satp`; `mret` into supervisor mode; what TW, TVM and TSR forbid there; delegated exceptions from supervisor and user mode to `stvec`, the others to machine mode; a fetch from nowhere in user mode; the supervisor interrupts: waiting for SIE, always taken in user mode, never in machine mode, in the order external, software, timer; vectored `mtvec` and `stvec`; `sret`; `mstatush`) | PASS, 3759 cycles | PASS, 5432 cycles |
+| `test_vm` (Sv32, milestone 5: 4 KB pages and megapages; user pages and SUM; read-only, execute-only and MXR; A and D set by software after the fault; every kind of bad entry; entries and pages outside RAM or above 4 GB; atomics; more pages than a TLB holds; `sfence.vma` and `satp` writes; MPRV; real supervisor and user code on identity-mapped pages; instruction page faults (no X, user page, invalid, A = 0) and a fetch above 4 GB; page boundaries where a fetch walk meets a load or a jump) | PASS, 19873 cycles | PASS, 26934 cycles |
 | `test_boot` (a core that starts in the boot ROM: `a0` and `a1` handed over, a valid device tree that names the UART and the memory, the ROM's instructions counted, the ROM read-only) | PASS, 28451 cycles | PASS, 28596 cycles |
 | `test_params` (a core with `RESET_PC` 0x8000_0100, `MTVEC_RESET` 0x8000_0200, `HART_ID` 3 and neither M nor A extension: start address, first trap without writing `mtvec`, `misa`, the missing instructions are illegal) | PASS, 446 cycles | PASS, 767 cycles |
 | `sw/rust/`, quick (the bare-metal Rust program, milestone 3: prints over the UART, receives a typed line by interrupt, tests 1 MB of RAM) | PASS, 12,130,386 cycles | PASS, 13,487,843 cycles |
 | Linux 6.18.7 without virtual memory (`sim/run.sh linux`, milestone 4: the kernel in machine mode, BusyBox in user mode, from the boot ROM on the dedicated Verilator program; logs in as root, runs `uname -a`, reads `/proc/cpuinfo` and `/proc/interrupts`, computes `$((6*7))`) | – | PASS: the shell answers after about 380 million cycles (under 4 minutes); 9,016 timer interrupts from the CLINT and 128 UART interrupts through the PLIC on the way |
+| OpenSBI 1.6 and Linux 6.18.7 with virtual memory (`sim/run.sh linux-mmu 10`, milestone 6: OpenSBI in machine mode, the kernel in supervisor mode with Sv32, BusyBox in user mode; logs in, runs `uname -a`, reads `/proc/cpuinfo` and `/proc/interrupts`, computes `$((6*7))`; ten boots, each with its own random memory timing) | – | PASS, 10 of 10: 876 to 880 million cycles each (about 12 minutes); about 20,600 timer interrupts through OpenSBI and 152 UART interrupts through the PLIC's supervisor context per boot |
 | `sw/rust/`, full (`sim/run.sh rust full`: the same, with the RAM test from `0x8004_0000` to the end of RAM, 63.75 MB, written and read back twice, the second time inverted) | – | PASS, 888,536,417 cycles (about 12 minutes in Verilator), 0 errors |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):
@@ -251,32 +258,45 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | `rv32um` (multiply and divide) | 8 of 8 | 8 of 8 | 8 of 8 | 8 of 8 | 8 of 8 |
 | `rv32ua` (atomics) | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
 | `rv32mi` (machine mode: traps and control registers) | 14 of 16 | 14 of 16 | 14 of 16 | – | – |
+| `rv32si` (supervisor mode: its control registers, `sret`, delegation, `ecall` from it, the A and D bits under paging) | 6 of 6 | 6 of 6 | 6 of 6 | – | – |
+| `rv32ui+vm` (the base instructions again, in user mode under virtual memory) | 42 of 43 | 42 of 43 | 42 of 43 | – | – |
+| `rv32um+vm` | 8 of 8 | 8 of 8 | 8 of 8 | – | – |
+| `rv32ua+vm` | 10 of 10 | 10 of 10 | 10 of 10 | – | – |
 
 - `ma_data` needs misaligned accesses in hardware. The core traps on them instead, and Linux handles the trap.
 - `breakpoint` and `pmpaddr` test optional features the core leaves out: debug triggers and memory protection.
 - The tests use their own start-up code (`env/p`), which needs traps: it skips the control registers the core lacks
   by catching the trap, and ends each test with `ecall`.
 - The two timer columns run the same tests with a timer interrupt every 150 to 405 cycles, from start-up code in
-  `sim/riscv-tests/timer/` whose handler the test cannot see: 395 interrupts in the 122 runs. `rv32mi` tests traps
-  themselves, so it runs without the timer.
+  `sim/riscv-tests/timer/` whose handler the test cannot see: 395 interrupts in the 122 runs. `rv32mi` and `rv32si` test
+  traps themselves, so they run without the timer.
+- The `+vm` rows run with the official virtual-memory start-up code (`env/v`): a small kernel
+  in supervisor mode, at the top 4 MB of the address space, pages the test in on demand while
+  it runs in user mode, through instruction, load and store page faults. It is C (`vm.c`); the
+  toolchain here has no C library headers, so `sim/riscv-tests/libc/` holds the three it needs.
+  Its page pool lies above 256 KB, so the official tests run on testbenches with 512 KB.
 
 `tb_divider` checks the divider alone: 6,000 random divides, with thousands of others dropped halfway.
 
-**Compared with Spike** (`sim/run.sh spike`). Spike is the reference simulator of RISC-V International. Our ten programs
-for the core (with `test_fault` and `test_user`), all 77 official tests, and the 61 tests of `rv32ui`, `rv32um` and
-`rv32ua` again with the timer interrupt run on both, Spike with machine and user mode (`--priv=mu`), and
+**Compared with Spike** (`sim/run.sh spike`). Spike is the reference simulator of RISC-V International. Our twelve programs
+for the core (with `test_fault`, `test_user`, `test_super` and `test_vm`), all 83 official tests, and the 61 tests of `rv32ui`, `rv32um` and
+`rv32ua` again with the timer interrupt and again under virtual memory run on both, Spike with machine, supervisor and user mode (`--priv=msu`), and
 `sim/compare_trace.py` checks every instruction: PC, register write, memory access and trap (cause, PC, `mtval`). Each
-program runs with perfect memory, with random stalls and on the real caches: about 671,000 instructions in total. The
+program runs with perfect memory, with random stalls and on the real caches: about 4.6 million instructions in total. The
 only difference is the expected one: `breakpoint`, which needs debug triggers.
 
 - Values the specification leaves open are followed and left out: the cycle counter (Spike has no pipeline), the maker's
   ID registers, and `mtval` after `ebreak`.
 - A test that fails on the core because a feature is missing must fail in the same way on Spike, so `ma_data` counts
   here as well.
-- `test_matmul`, `test_irq` and `test_devices` are left out: Spike runs here without devices (`--disable-dtb`). Where the
-  CLINT, PLIC and UART sit it gets plain memory, so loads from there are not compared; everything else outside its RAM
+- `test_matmul`, `test_irq` and `test_devices` are left out: Spike runs here with a device tree of our own (one hart
+  with the Sv32 MMU, no devices; Spike's 5 boot-ROM instructions are skipped). Where the CLINT, PLIC and UART sit it
+  gets plain memory, so loads from there are not compared: the core's trace marks every access that did not go to
+  RAM (the testbench knows its physical address), whatever its virtual address; everything else outside its RAM
   is empty, as on the SoC, so access faults are compared.
-- Interrupts: Spike never takes one. Where the core does, the comparison checks that it came between two instructions
+- Interrupts: Spike never takes a timer or device interrupt. The supervisor interrupts that software raises itself
+  (`test_super`, `rv32mi/illegal`) come at the same instruction on both and are compared like exceptions. Where the core
+  takes one that Spike does not, the comparison checks that it came between two instructions
   (its `mepc` is the next instruction Spike runs), skips the handler up to its `mret`, and goes on; 392 interrupts were
   checked this way. What an interrupt changes is left out: `mip`, loads from devices, and the trap registers until the
   next exception. An interrupt between `lr.w` and `sc.w` clears the reservation, so the core's `sc.w` fails where
@@ -288,7 +308,7 @@ themselves and run after `fence.i`, and read back all their
 data at the end, so that a wrong store anywhere shows up. Half of them also take a timer interrupt every 200 to 711
 cycles; the handler checks `mcause` and `mtval` and changes nothing the program can see. Some loads, stores and atomics
 go to addresses with nothing behind them (access faults). The seed fixes the program, so every failure can be repeated.
-`sim/run.sh all` includes 200 of them (2.4 million instructions, 36,943 traps, 5,263 interrupts). While the interrupts
+`sim/run.sh all` includes 200 of them (2.4 million instructions, 36,862 traps, 5,209 interrupts). While the interrupts
 were built, 1,500 of them matched Spike in one run (17.7 million instructions, 39,612 interrupts).
 
 `tb_params` checks `csr.v` and the list of legal instructions at 32 and at 64 bits: all 4,096 CSR addresses, the
@@ -686,8 +706,9 @@ failure report because every immediate is decoded wrongly)
 | `EN_M` | 1 | Multiply and divide. With 0 the unit is left out and its instructions are illegal |
 | `EN_A` | 1 | Atomics; 0 leaves them out in the same way |
 | `EN_U` | 1 | User mode (milestone 4); 0 leaves machine mode only |
-| `EN_S` | 0 | Supervisor mode: not built yet, so 1 stops the build |
+| `EN_S` | 1 | Supervisor mode (milestone 5; no paging yet). Needs `EN_U` = 1; 0 leaves machine and user mode, the core of milestone 4 |
 | `EN_TRACE` | 0 | Trace port, for checking the core in simulation (below) |
+| `TLB_ENTRIES` | 8 | Entries of each TLB, data and instructions (with `EN_S`) |
 | `DATA_WIDTH` | 32 | Register and address width. Only 32 builds |
 
 - `riscv_soc` passes them on, except `DATA_WIDTH`: its caches are 32 bits wide. Its own
@@ -768,16 +789,64 @@ failure report because every immediate is decoded wrongly)
 **User mode** (PRIV-1, milestone 4), `csr.v`, `controller.v`
 - `mret` with `mstatus.MPP = 00` enters user mode at `mepc`; every trap returns to machine
   mode and saves the old mode in MPP. `mret` then sets MPP to user, the least privileged
-  mode, and clears MPRV when it goes to user mode. MPP holds only 11 or 00: writing 01 or 10
-  gives 00, as on Spike.
-- In user mode, every CSR except `cycle` and `instret` (with their high words) is an illegal
-  instruction, and those two need their bit in `mcounteren` (CY, IR). `mret` is illegal, and
-  so is `wfi` while `mstatus.TW = 1` (as on Spike; otherwise `wfi` finishes at once). `ecall`
-  has cause 8. Machine interrupts are always taken in user mode, whatever `mstatus.MIE` says.
+  mode, and clears MPRV when it goes to user mode. MPP holds 11, 01 (with supervisor mode)
+  or 00: writing 10 gives 00, as on Spike.
+- In user mode, every CSR except `cycle`, `time` (with supervisor mode) and `instret` (with
+  their high words) is an illegal instruction, and those need their bit in `mcounteren` (CY,
+  TM, IR), and in `scounteren` too when supervisor mode exists. `mret`, `sret`, `sfence.vma` and `wfi` are illegal (without
+  supervisor mode `wfi` only while `mstatus.TW = 1`, as on Spike; elsewhere `wfi` finishes at
+  once). `ecall` has cause 8. Machine interrupts are always taken in user mode, whatever
+  `mstatus.MIE` says.
 - The current mode is read in decode and execute. A trap, `mret` or CSR write that changes
   it makes the core fetch again, so the instructions behind it are always seen in the new mode.
-- MPRV and TW are stored only: there is no address translation or memory protection yet
-  (milestone 5).
+
+**Supervisor mode** (PRIV-2 to 4, milestone 5, step 5a), `csr.v`, `controller.v`; the design is
+in [docs/milestone5_supervisor_vm.md](docs/milestone5_supervisor_vm.md)
+- `mret` with MPP = 01 enters supervisor mode; `sret` returns to the mode in SPP. A trap from
+  supervisor or user mode whose bit is set in `medeleg` (exceptions) or `mideleg` (interrupts)
+  goes to supervisor mode: `sepc`, `scause`, `stval`, SPP and SPIE are written and the PC goes
+  to `stvec`. Traps in machine mode always stay there. `ecall` from supervisor mode has cause 9.
+- `sstatus`, `sie` and `sip` are views of `mstatus`, `mie` and `mip`; `sie` and `sip` show only
+  delegated interrupts, and supervisor mode can write only SSIP in `sip`. Machine mode raises
+  the supervisor software and timer interrupts in `mip`; the external one also comes from the
+  PLIC's context 1. Order: machine external, software, timer, then supervisor external,
+  software, timer. A supervisor interrupt is taken in user mode always, in supervisor mode with
+  SIE, never in machine mode.
+- In supervisor mode the machine CSRs and `mret` are illegal; `wfi` is illegal while TW = 1,
+  `satp` and `sfence.vma` while TVM = 1, and `sret` while TSR = 1. `cycle`, `time` and
+  `instret` need their bit in `mcounteren` only.
+- `time` and `timeh` read the CLINT's `mtime` through a 64-bit input of the core (PRIV-6,
+  milestone 6); without supervisor mode they do not exist, as before.
+- `mtvec` and `stvec` have vectored mode (bit 0): an interrupt goes to the base + 4 × cause.
+- `satp` holds the mode bit and the page-table page; address-space IDs read 0. `sfence.vma`
+  refetches and empties the TLB.
+
+**Virtual memory** (Sv32, VM-1 to VM-9, milestone 5, steps 5b and 5c), `mmu.v`, `tlb.v`
+- With `satp` in Sv32 mode, supervisor and user mode translate their data addresses and their
+  instruction fetches; machine mode translates nothing, except data with MPRV = 1, as in the
+  mode in MPP.
+- An 8-entry data TLB (`TLB_ENTRIES`), fully associative, round robin, in the execute stage:
+  a hit gives the physical address in the same cycle, so a fault is known by the end of
+  execute like any other. Permissions are checked on every hit (U and SUM, R, W, X and MXR,
+  A, and D for stores); a failure is a load page fault (13) or a store page fault (15), with
+  `mtval` = the virtual address. A store or `amo*.w` needs W; `lr.w` needs R.
+- On a miss, execute waits (keeping its forwarded operands) while the walker reads one or two
+  page-table entries through the L1D, on the core's own data port. Bad entries are page faults;
+  an entry address without RAM, or a page above 4 GB, is an access fault. The walker never
+  sets A or D: an access that needs them faults, and software sets them. 4 MB megapages work.
+- An 8-entry instruction TLB of the same kind translates each fetch address as it goes to the
+  L1I. A fetch needs X, A, and U exactly in user mode; a failure travels with the instruction
+  to decode and traps there as an instruction page fault (12), with `mtval` = the PC. On a
+  miss, fetch keeps asking for the same address and decode gets bubbles while the older
+  instructions drain; the walker (shared, data first) reads the entries as soon as execute
+  holds no load or store, and a load that arrives meanwhile waits.
+- A fetch sent in the same cycle as a trap, `mret`, `sret`, CSR write or `sfence.vma` was
+  translated with the mode, `satp` and TLB of before, which change at that edge. While paging
+  is on, such a fetch counts as a miss and goes out again one cycle later.
+- Both TLBs are emptied by `sfence.vma` and by a `satp` write.
+- The SoC sees only physical addresses: the `pcf` and `imem_addr` ports carry the physical
+  fetch address. It tells what the data access being served is from the request it took, so
+  the walker's reads (while the memory stage is empty) are served like loads.
 
 **Interrupts** (machine mode), `csr.v`, `controller.v`, `rtl/soc/clint.v`
 - Three inputs, shown in `mip`: software (cause 3), timer (cause 7) and external
@@ -814,7 +883,7 @@ failure report because every immediate is decoded wrongly)
   clock cycles. Pins `uart_tx` / `uart_rx` on `riscv_soc`.
 - The PLIC is compatible with SiFive's ("sifive,plic-1.0.0"): priorities (3 bits), pending
   bits, enables and a threshold for each context, claim and complete. Context 0 is machine
-  mode and drives `mip.MEIP`; context 1 (supervisor mode) is ready for milestone 5. Source 1
+  mode and drives `mip.MEIP`; context 1 (supervisor mode) drives `mip.SEIP`. Source 1
   is the UART; source 2 is reserved for the accelerator (milestone 9). Sources are
   level-triggered: a claimed source is not pending again until it is completed.
 - `devices.v` holds the CLINT, PLIC and UART behind one bus port. A device takes an access

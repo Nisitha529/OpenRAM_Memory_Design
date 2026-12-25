@@ -12,6 +12,8 @@
 //      0x8000000b). The handler claims, takes every character, completes. All arrive in order
 //   6  masking: priority not above the threshold, or priority 0: no interrupt, claim gives 0
 //      and changes nothing; mip.MEIP follows the PLIC; afterwards the source is claimed
+//   6b the supervisor context (1): the same source, enabled only there, raises SEIP (mip bit 9,
+//      also in sip when delegated) and not MEIP; claim and complete through context 1
 //   7  the transmit-empty interrupt: once when enabled, again when the FIFO empties
 //   8  atomics on devices fault (lr.w cause 5, sc.w and amo*.w cause 7) and change nothing
 //   9  instructions cannot come from a device: a jump to the UART traps with cause 1
@@ -41,6 +43,9 @@
 #define PLIC_EN0   (PLIC + 0x2000)
 #define PLIC_THR0  (PLIC + 0x200000)
 #define PLIC_CLM0  (PLIC + 0x200004)
+#define PLIC_EN1   (PLIC + 0x2080)       // context 1: supervisor mode
+#define PLIC_THR1  (PLIC + 0x201000)
+#define PLIC_CLM1  (PLIC + 0x201004)
 #define MTIMECMP   0x02004000
 
 // a device register (word) must read this value
@@ -239,6 +244,57 @@ _start:
   li   t0, 0x800
   and  a0, a0, t0
   CHECK a0, 0, 35                    // the character is taken: nothing more
+
+  // ---- 6b. the supervisor context ----
+  li   t0, PLIC_EN0
+  sw   zero, 0(t0)                   // context 0: nothing
+  li   t0, PLIC_THR1
+  sw   zero, 0(t0)
+  li   t0, PLIC_EN1
+  li   t1, 2
+  sw   t1, 0(t0)                     // context 1: source 1
+  li   t0, 's'
+  sw   t0, THR(s6)                   // the loopback brings it back: the UART asks again
+  li   gp, 51
+  li   t1, 2000
+1:
+  csrr a0, mip
+  li   t0, 0x200
+  and  t0, a0, t0
+  bnez t0, 2f                        // SEIP
+  addi t1, t1, -1
+  bnez t1, 1b
+  j    fail
+2:
+  li   t0, 0x800
+  and  a0, a0, t0
+  CHECK a0, 0, 52                    // not MEIP
+  li   t0, 0x200
+  csrw mideleg, t0
+  csrr a0, sip
+  CHECK a0, 0x200, 53                // delegated: supervisor mode sees it
+  csrw mideleg, zero
+  li   t0, 2
+  csrc mip, t0                       // a read-modify-write of mip while the PLIC asserts SEIP:
+                                     // it must not copy that into mip's own SEIP bit (check 58)
+  CHECKR s2, zero, 54                // nothing was taken (machine mode, SEIE = 0)
+  CHECK_DEV PLIC_CLM0, 0, 55         // not for context 0
+  CHECK_DEV PLIC_CLM1, 1, 56         // context 1 claims it
+  CHECK_DEV UART + RBR, 's', 57
+  li   t0, PLIC_CLM1
+  li   t1, 1
+  sw   t1, 0(t0)                     // complete
+  nop
+  nop
+  csrr a0, mip
+  li   t0, 0x200
+  and  a0, a0, t0
+  CHECK a0, 0, 58                    // nothing more
+  li   t0, PLIC_EN1
+  sw   zero, 0(t0)
+  li   t0, PLIC_EN0
+  li   t1, 2
+  sw   t1, 0(t0)                     // context 0: source 1 again
 
   // ---- 7. the transmit-empty interrupt ----
   mv   s1, zero

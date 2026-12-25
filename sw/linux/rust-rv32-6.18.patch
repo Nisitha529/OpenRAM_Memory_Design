@@ -1,0 +1,68 @@
+Rust in the kernel on RV32 (milestone 7): the patch of the requirements document (appendix D,
+written against Linux 7.3), adapted to Linux 6.18.7, the kernel of milestones 4 and 6. Apply it
+from the kernel folder with patch -p1.
+  - arch/riscv/Kconfig: Rust is allowed on 32-bit RISC-V too
+  - arch/riscv/Makefile: the Rust target for RV32 (riscv32imac, no red zone), and without
+    compressed instructions also -zca (newer Rust compilers enable compressed code through it)
+  - rust/Makefile, rust/compiler_builtins.rs: 64-bit division (__udivdi3, __umoddi3) becomes a
+    panicking stub, as for 32-bit ARM; 6.18.7 has no 32-bit PowerPC block to share, unlike 7.3
+Kernel code must not divide 64-bit numbers with / or % on RV32 (the same rule as for C).
+
+--- a/arch/riscv/Kconfig
++++ b/arch/riscv/Kconfig
+@@ -229,7 +229,6 @@
+ 
+ config RUSTC_SUPPORTS_RISCV
+ 	def_bool y
+-	depends on 64BIT
+ 	# Shadow call stack requires rustc version 1.82+ due to use of the
+ 	# -Zsanitizer=shadow-call-stack flag.
+ 	depends on !SHADOW_CALL_STACK || RUSTC_VERSION >= 108200
+--- a/arch/riscv/Makefile
++++ b/arch/riscv/Makefile
+@@ -44,6 +44,9 @@
+ 	KBUILD_CFLAGS += -mabi=ilp32
+ 	KBUILD_AFLAGS += -mabi=ilp32
+ 	KBUILD_LDFLAGS += -melf32lriscv
++
++	KBUILD_RUSTFLAGS += -Ctarget-cpu=generic-rv32 --target=riscv32imac-unknown-none-elf \
++			    -Cno-redzone
+ endif
+ 
+ # LLVM has an issue with target-features and LTO: https://github.com/llvm/llvm-project/issues/59350
+@@ -65,7 +68,7 @@
+ riscv-march-$(CONFIG_RISCV_ISA_V)	:= $(riscv-march-y)v
+ 
+ ifneq ($(CONFIG_RISCV_ISA_C),y)
+-	KBUILD_RUSTFLAGS += -Ctarget-feature=-c
++	KBUILD_RUSTFLAGS += -Ctarget-feature=-c,-zca
+ endif
+ 
+ ifdef CONFIG_TOOLCHAIN_NEEDS_OLD_ISA_SPEC
+--- a/rust/compiler_builtins.rs
++++ b/rust/compiler_builtins.rs
+@@ -97,5 +97,11 @@
+     __aeabi_uldivmod,
+ });
+ 
++#[cfg(target_arch = "riscv32")]
++define_panicking_intrinsics!("`u64` division/modulo should not be used", {
++    __udivdi3,
++    __umoddi3,
++});
++
+ // NOTE: if you are adding a new intrinsic here, you should also add it to
+ // `redirect-intrinsics` in `rust/Makefile`.
+--- a/rust/Makefile
++++ b/rust/Makefile
+@@ -476,6 +476,10 @@
+ 		__ashrti3 \
+ 		__ashlti3 __lshrti3
+ endif
++ifneq ($(and $(CONFIG_RISCV),$(CONFIG_32BIT)),)
++	redirect-intrinsics += \
++		__udivdi3 __umoddi3
++endif
+ 
+ ifdef CONFIG_MODVERSIONS
+ cmd_gendwarfksyms = $(if $(skip_gendwarfksyms),, \

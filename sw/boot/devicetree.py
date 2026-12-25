@@ -11,7 +11,8 @@ the same description keeps the two the same. Check it with dtc where dtc exists:
     dtc -I dtb -O dts soc.dtb
 
 mtime counts clock cycles, so timebase-frequency is the clock frequency; the UART's
-clock-frequency too. milestone 4 boots Linux without virtual memory: mmu-type "riscv,none".
+clock-frequency too. The core has the Sv32 MMU since milestone 5 (mmu-type "riscv,sv32"); the kernel
+without virtual memory of milestone 4 does not use it. zicntr: cycle, time and instret.
 """
 import struct
 import sys
@@ -38,10 +39,10 @@ def tree(clock):
                 ("device_type", ("strings", ["cpu"])), ("reg", cell(0)),
                 ("status", ("strings", ["okay"])),
                 ("compatible", ("strings", ["riscv"])),
-                ("riscv,isa", ("strings", ["rv32ima_zicsr_zifencei"])),
+                ("riscv,isa", ("strings", ["rv32ima_zicntr_zicsr_zifencei"])),
                 ("riscv,isa-base", ("strings", ["rv32i"])),
-                ("riscv,isa-extensions", ("strings", ["i", "m", "a", "zicsr", "zifencei"])),
-                ("mmu-type", ("strings", ["riscv,none"])),
+                ("riscv,isa-extensions", ("strings", ["i", "m", "a", "zicntr", "zicsr", "zifencei"])),
+                ("mmu-type", ("strings", ["riscv,sv32"])),
                 ("interrupt-controller", [
                     ("#address-cells", cell(0)), ("#interrupt-cells", cell(1)),
                     ("interrupt-controller", ("empty", None)),
