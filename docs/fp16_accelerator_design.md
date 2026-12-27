@@ -21,7 +21,7 @@ reductions for the same accelerator
 - If programs keep their matrices in fp32, convert them to fp16 in the DMA path. Doing it on the core
   would cost an extra pass through memory.
 
----------
++------
 
 ## 1. Summary
 
