@@ -12,6 +12,11 @@
 //     --send-after PROMPT TEXT   once the console has printed PROMPT, type TEXT ("\n" = Enter).
 //                        May be repeated: the pairs are used in order, each prompt counted from
 //                        the previous one, e.g. --send-after "login:" "root\n" --send-after "# " "ls\n"
+//     --save FILE        at the end of the run, write the state of everything (SoC, memory, console)
+//                        to FILE, e.g. of a booted Linux: --send-after "login:" "root\n" --stop-on "# "
+//     --restore FILE     go on from such a state instead of from reset (only with the same build of
+//                        this program). --load then replaces parts of the memory, and --input types
+//                        at once
 //     --sample N         every N cycles, print the fetch PC and the mode to standard error (to see
 //                        where long-running software spends its time)
 //     --traps C          from cycle C on, print every trap (cause, epc, tval, the mode it came
@@ -28,6 +33,7 @@
 // and the receive FIFO is empty (like a person typing). A store of the program's result to
 // tohost (0x8003_ff00) ends the run: exit code 0 for 1 (pass), 1 otherwise; 2 = cycle limit.
 #include <verilated.h>
+#include <verilated_save.h>
 #include "Vharness.h"
 #include <chrono>
 #include <cstdint>
@@ -89,11 +95,17 @@ int main(int argc, char** argv) {
   size_t next_send = 0;
   std::string since_send;                    // console output since the last send
   std::deque<uint8_t> typed;
+  std::vector<std::pair<uint32_t, const char*>> loads;
+  const char *save_file = nullptr, *restore_file = nullptr;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a == "--load" && i + 2 < argc) {
-      if (!load((uint32_t)strtoul(argv[i + 1], nullptr, 0), argv[i + 2])) return 3;
+      loads.push_back({(uint32_t)strtoul(argv[i + 1], nullptr, 0), argv[i + 2]});
       i += 2;
+    } else if (a == "--save" && i + 1 < argc) {
+      save_file = argv[++i];
+    } else if (a == "--restore" && i + 1 < argc) {
+      restore_file = argv[++i];
     } else if (a == "--input" && i + 1 < argc) {
       std::string f = argv[++i];
       if (f == "-") from_terminal = true;
@@ -153,17 +165,35 @@ int main(int argc, char** argv) {
   top->mem_stall = 0;
   top->eval();
 
-  uint64_t cycle = 0;
+  uint64_t cycle = 0, first_cycle = 0;
   int stall_left = 0;
   // typing: the frame being sent (start bit, 8 data bits, stop bit, one bit of rest)
   int tx_bit = -1, tx_left = 0;
   uint16_t tx_frame = 0;
+  if (restore_file) {
+    VerilatedRestore from;
+    from.open(restore_file);
+    if (!from.isOpen()) { perror(restore_file); return 3; }
+    int64_t own[5];                          // what this loop remembers from cycle to cycle
+    from.read(own, sizeof own);
+    cycle = first_cycle = own[0];
+    stall_left = own[1];
+    tx_bit = own[2];
+    tx_left = own[3];
+    tx_frame = own[4];
+    from.read(ram.data(), RAM_BYTES);
+    from >> *top;                            // (stops if it is not the same build)
+    from.close();
+    fprintf(stderr, "restored %s: cycle %llu\n", restore_file, (unsigned long long)cycle);
+  }
+  for (auto& l : loads)
+    if (!load(l.first, l.second)) return 3;
   int exit_code = 2;
   bool done = false;
   uint32_t result = 0;
   auto start = std::chrono::steady_clock::now();
 
-  while (!done && (max_cycles == 0 || cycle < max_cycles)) {
+  while (!done && (max_cycles == 0 || cycle - first_cycle < max_cycles)) {
     // ---- before the rising edge: what the memory, the console and the watcher see ----
     bool req = !top->rst && !top->mem_csb && !top->mem_stall;
     uint32_t line = top->mem_addr;
@@ -261,14 +291,25 @@ int main(int argc, char** argv) {
   if (done) exit_code = (result == 1) ? 0 : 1;
   double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   if (!quiet) {
+    uint64_t ran = cycle - first_cycle;
     fprintf(stderr, "\n%s after %llu cycles, %.1f s, %.2f million cycles per second\n",
             done ? (result == 1 ? (stop_on.empty() ? "PASS (tohost = 1)" : "PASS (the console printed the text)")
                                 : "FAIL (tohost != 1)") : "stopped: cycle limit",
-            (unsigned long long)cycle, s, cycle / s / 1e6);
+            (unsigned long long)ran, s, ran / s / 1e6);
     if (done && result != 1) fprintf(stderr, "tohost = %u (check %u)\n", result, result >> 1);
-    if (cycle)
+    if (ran)
       fprintf(stderr, "%llu instructions (%.2f cycles each); %.1f%% of the cycles waited for a cache\n",
-              (unsigned long long)retired, retired ? (double)cycle / retired : 0.0, 100.0 * frozen / cycle);
+              (unsigned long long)retired, retired ? (double)ran / retired : 0.0, 100.0 * frozen / ran);
+  }
+  if (save_file) {
+    VerilatedSave to;
+    to.open(save_file);
+    if (!to.isOpen()) { perror(save_file); return 3; }
+    int64_t own[5] = {(int64_t)cycle, stall_left, tx_bit, tx_left, tx_frame};
+    to.write(own, sizeof own);
+    to.write(ram.data(), RAM_BYTES);
+    to << *top;
+    to.close();
   }
   top->final();
   delete top;

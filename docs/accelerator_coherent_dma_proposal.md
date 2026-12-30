@@ -1,6 +1,7 @@
 # Proposal: coherent accelerator DMA through ownership and line invalidation
 
-**Status:** proposal, 2026-12-27. The choices in section 9 are still open.
+**Status:** built, 2026-12-30, with the recommended choices of section 9. Section 12 has the results. Sections 1 to
+11 are the proposal as accepted, corrected where the build taught something (marked "Built:").
 **Replaces:** the shared-L1D plan written the same day, in which the accelerator would have worked through the L1D.
 **Requirements met:** MEM-2 (DMA coherent with the L1D in hardware) and ACC-3 (full 32-bit DMA addresses).
 
@@ -91,8 +92,12 @@ Two things fall out of this design:
 **New input:** a request carrying a line address. At the clock edge, the array splits that address into row (line bits
 4:0) and tag (line bits 21:5). If the stored entry is valid and its tag matches, the valid bit is cleared.
 - **Only real copies of C are dropped.** CPU data that merely shares a row with C keeps its place.
-- **Same row, same cycle as a controller write:** the controller's write wins. When the rule holds, the controller is
-  writing a different line, so the result is correct either way.
+- **Same row, same cycle as a controller write:** the controller's write is kept, but if it installs the very line
+  being dropped, it is written without its valid bit.
+- *Built:* the proposal said "the controller's write wins". The L1D unit test showed why that is not enough: the L1D
+  writes a refilled line's tag at the edge that ends the cycle in which it answers, and a drop of that same line at
+  that edge was lost. Under the ownership rule this cannot happen in the SoC, but the fix is one compare, and now a
+  dropped line is never valid after the edge of its drop, whatever the timing.
 
 **Why flip-flops in every flow (choice 9a)**
 - An SRAM macro cannot compare and clear in place.
@@ -191,13 +196,13 @@ now that assumption was false for this accelerator; after this change it is true
   they prove the hardware drops the stale lines.
 - Move A, B and C above 256 KB, for example near the top of RAM, to exercise the new address range.
 
-**New tests**
+**New tests** (*built:* all in one program, `sw/test_dma.S`, with 4×4 jobs and the buffers at 512 KB)
 
 | Test | What it checks |
 |---|---|
 | Buffer reuse | Run a job and read C (so C is cached). Run a second job on the same C with different inputs. C must now hold the second job's results |
 | Bystander | CPU data at addresses that share L1D rows with C (512 bytes apart) is read before and after a job and timed with SYSCTRL's CYCLES counter. It must still hit, which proves only C's own lines were dropped |
-| Out-of-RAM address | A base outside RAM must set STATUS bit 2, still reach DONE, and leave RAM untouched |
+| Out-of-RAM address | A base outside RAM must set STATUS bit 2, still reach DONE, and leave RAM untouched. *Built:* two cases, a base of A outside RAM (its reads come back as zeros) and a C that starts in the last line of RAM and runs past its end. The second also checks that RAM where the refused lines would have landed without the guard (the program's code at `0x8000_0000`) is unchanged |
 
 ## 7. Order of work and checks
 
@@ -220,6 +225,11 @@ now that assumption was false for this accelerator; after this change it is true
    | Drop without the tag compare | Bystander timing |
    | Guard missing | Out-of-RAM test |
 
+   *Built:* all caught; section 12 has the details. "Wrong row bits" taught one thing. Dropping the neighbouring line
+   (line address XOR 1) is *not* caught by the markers, because C covers whole pairs of lines: writing line 2k drops
+   2k + 1 and the other way round, so every line of C is still dropped. Only the lone line of C at the end of RAM
+   shows it. A wrong tag bit is caught by the markers at once.
+
 5. **The CPU must be unchanged.** Run the full regression (31 programs), 1,200 random programs, ten jittered
    `linux-mmu` boots and `linux-rust`.
    - With the accelerator idle there are no drops, and the flip-flop tag array keeps the SRAM's timing.
@@ -231,6 +241,9 @@ now that assumption was false for this accelerator; after this change it is true
    - The accelerator macro gains 14 address pins and one input, so harden it again (`asic/systolic_array`).
    - Then rerun the hierarchical SoC (`asic/riscv_soc_hier`), which also picks up the tag array change.
    - These are long runs, best at night.
+   - *Built:* the roadmap builds the chip from a tag made before milestone 3, so the chip track does not need this.
+     Hardening the accelerator again matters only for `sim/run.sh gl-accel`, whose old netlists no longer fit the
+     new ports, and for a future chip of the main line.
 
 ## 8. Costs, risks and the alternatives
 
@@ -287,8 +300,57 @@ caches, so it belongs with the larger-caches change.
 
 - **Milestone 8, step 1 (DMA and caches):** solved by this change.
 - **Memory step 6 ("hardware empties the L1D when an accelerator job ends"):** replaced by line invalidation.
-- **The open question "How does the accelerator's direct memory path stay coherent?":** answered.
+- **The open question "How does the accelerator's direct memory path stay coherent?":** answered for the L1D. *Built:*
+  that question is about the path past the L2 planned for 4096 × 4096 matrices; such a path would still have to check
+  the L2 or use an uncached area. The roadmap now says so.
 - **Accelerator step 2:** its "full 32-bit DMA addresses" part is done here. The interrupt, its enable and clear bits,
   and the stop bit stay in milestone 9.
 - **Milestone 9:** its "coherent DMA" column is already met, and the interrupt work remains.
 - `docs/ROADMAP.md` will be updated once this proposal is accepted.
+
+## 12. Results (built 2026-12-30)
+
+### 12.1 What was built
+
+| File | Change |
+|---|---|
+| `rtl/mem/l1d_tag_array.v` (moved from `rtl/mem_ff/`) | Always flip-flops; drop port with tag compare; a same-row controller write keeps its entry but loses the valid bit if it is the dropped line |
+| `cache/patch_l1d_invalidate.py` (new) | Adds `inv_csb` / `inv_addr` to the generated `l1d.v` and wires them to the tag array; checks the generated code and refuses to patch if it looks different; running it twice changes nothing |
+| `cache/output/l1d/l1d.v` | Patched by that script (two ports, three connections, a note at the top) |
+| `rtl/mem/l2_arbiter.v` | Drop request (from flip-flops) for every DMA write that goes through |
+| `rtl/soc/riscv_soc.v` | DMA guard (only RAM lines reach the L2), drop wiring, comments |
+| `rtl/accel/matmul_accel.v` | `LINE_ADDR_W` 28 (32-bit addresses, read back in full), `m_err` input, STATUS bit 2 |
+| `sim/tb_l1d.v`, `sim/tb_matmul_accel.v`, `sim/harness/accel_stub.v`, `sim/run.sh` | Drop traffic and directed drop checks; 32-bit bases and the error bit; the new ports; `test_dma` in `sim/run.sh all` |
+| `sw/test_dma.S` (new), `sw/test_matmul.S`, `sw/Makefile` | The coherence tests; no flush or invalidate in `test_matmul`, timed from the start to done |
+| `sw/boot/devicetree.py`, `rtl/soc/bootrom.v` | `dma-coherent` on the accelerator node |
+
+### 12.2 Checks
+
+| Check | Result |
+|---|---|
+| L1D unit test (`sim/run.sh l1d`) | PASS with both data-array models: 2,000 accesses, 456 DMA writes (124 dropped a line the cache held, 215 came during a CPU access to another line), 48 directed reads |
+| Tag array planted bugs | No drop, a drop without the tag compare, the controller's write winning over a same-line drop: all caught by the L1D unit test |
+| Accelerator unit test (`sim/run.sh accel 4/8/16`) | PASS, 14 products each, with 32-bit base addresses read back and the error bit; DMA cycle counts the same as before (2,689 for 16×16) |
+| `test_matmul` | PASS with no invalidate: C is read right after DONE, through stale markers |
+| `test_dma` | PASS, all 14 checks, 5,082 cycles. Bystander: a hit takes 2 cycles, a miss 8, the bystander after the job 2. One 4×4 job: 177 cycles |
+| SoC planted bugs (scratch copies) | All caught (table below) |
+| Full regression (`sim/run.sh all`) | PASS. Every program's cycle counts are the same as before the change, in the default flow (OpenRAM models) and with flip-flop memories; the official tests, the Spike comparison and the 200 random programs give the same summaries, down to instruction and interrupt counts |
+| DMA timing | The old `test_matmul` program (with its flush and invalidate) gives the same numbers on the new SoC as on the old one: 843,603 cycles, jobs of 2,621 and 813 cycles. The new program's jobs take 2,634 and 820 cycles only because its code moved (other instruction-cache misses compete with the DMA at the L2) |
+| Linux with the old boot ROM | `linux-mmu` (seed 1): 879,755,132 cycles, the same as before; `linux-rust`: 817,326,553 cycles, the same as before |
+| Linux with `dma-coherent` in the device tree | `linux-mmu` (seed 1) PASS at 880,623,893 cycles, `linux-rust` PASS at 816,634,923 cycles: both within 0.1 % of before, because the kernel reads a slightly different tree. No new DMA messages or warnings in the kernel log. `test_boot` and the harness check, which also start from the boot ROM, take the same cycles as before |
+| Verilator lint (`-Wall`, whole SoC) | No new warnings |
+
+| Planted bug | `test_matmul` | `test_dma` |
+|---|---|---|
+| No drop at all | fails (check 1) | fails (check 2) |
+| Drops on DMA reads instead of writes | fails (check 1) | fails (check 2) |
+| Drops a line with another tag | fails (check 1) | fails (check 2) |
+| Drops the neighbouring line | passes | fails (check 12) |
+| Drop without the tag compare | passes | fails (check 7, bystander timing) |
+| Guard missing | passes | fails (check 9) |
+
+### 12.3 Left open
+
+- `sim/run.sh gl-accel` needs a new accelerator netlist: the old ones have the 14-bit DMA port and no `m_err`.
+- `docs/fp16_accelerator_design.md` still lists "invalidate the L1 data cache" as a step of a job; with coherent DMA that
+  step is no longer needed.

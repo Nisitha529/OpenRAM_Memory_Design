@@ -9,7 +9,8 @@
 //                                 │                     │        │       └──────┬───────┘
 //                                 │          CLINT, PLIC, UART   │              │
 //                                 │          (devices.v)         │              │
-//                                 └──────────► l2_arbiter ◄──────┘◄────── DMA ──┘
+//                                 └──────────► l2_arbiter ◄──────┘◄── guard ◄── DMA ──┘
+//                                                   │  (each DMA write: "drop line X" to the L1D)
 //                                                   │
 //                                                  L2  (2 KB, 2-way LRU, write-back)
 //                                                   │ main port (256-bit lines)
@@ -26,7 +27,7 @@
 //                              without the L1I, one cycle after their address, like a cache hit
 //   0x0200_0000 - 0x0200_FFFF  CLINT: timer and software interrupt (clint.v)
 //   0x0C00_0000 - 0x0FFF_FFFF  PLIC: interrupt controller (plic.v); source 1 the UART,
-//                              source 2 the accelerator (not connected yet: milestone 9)
+//                              source 2 the accelerator (a job has ended)
 //   0x1000_0000 - 0x1000_00FF  UART, 16550-compatible (uart16550.v), pins uart_tx / uart_rx
 //   0x4000_0000 - 0x4000_1FFF  matmul_accel registers and buffers (not cached)
 //   0x4001_0000                SYSCTRL  write bit 1: invalidate L1D (drop all
@@ -36,8 +37,8 @@
 //   0x8000_0000 - 0x83FF_FFFF  RAM, 64 MB, through the caches (addr[25:2])
 // Anything else is empty: the SoC tells the core (ifault, daddr_mem, daddr_io), and an
 // access there traps as an access fault (TRAP-7) before any request leaves the core.
-// Instructions come only from RAM and the boot ROM. The accelerator's DMA reaches the first 256 KB of RAM
-// (14-bit line addresses) until it gets 32-bit addresses (milestone 9).
+// Instructions come only from RAM and the boot ROM. The accelerator's DMA takes 32-bit addresses
+// (byte address bits 31:4); a guard lets only lines in RAM through (see the accelerator section).
 // Memory-mapped accesses: SYSCTRL, CLINT, PLIC and UART answer in the next cycle; the
 // accelerator's requests are registered first, so its reads take one extra (frozen) cycle.
 // Memory takes byte and half-word stores (the L1D has a byte write mask). The
@@ -47,8 +48,14 @@
 // The L1D is write-through: every store also goes to the L2 before the core moves on,
 // so the L2 always holds the latest data. Instruction fetch (fence.i) and the
 // accelerator's DMA, which both read below the L1D, therefore never see old data, and
-// the L1D never needs flushing. After a DMA job software must still invalidate the L1D,
-// which may hold old copies of C.
+// the L1D never needs flushing.
+//
+// Coherent DMA (docs/accelerator_coherent_dma_proposal.md): for every DMA write the L2
+// takes, l2_arbiter tells the L1D in the next cycle to drop that line, and the L1D's tag
+// array clears it if it holds it (rtl/mem/l1d_tag_array.v, cache/patch_l1d_invalidate.py).
+// After a job, reads of C therefore miss and bring the new data; no software invalidate
+// is needed. Software's part, the ownership rule: from the store that starts a job until
+// STATUS shows done, the CPU does not touch A, B or C, and they fill whole 16-byte lines.
 //
 // fence.i: in the cycle the core reports it, no fetch is started, so the L1I is idle and
 // has nothing on its way from the L2. In the next cycle a reset pulse makes it clear its
@@ -253,6 +260,8 @@ module riscv_soc #(
   wire [21:0] d_main_addr;
   wire [127:0] d_main_din, d_main_dout;
   wire [31:0] d_dout;
+  wire        d_inv_csb;                 // drop one line: the DMA has just written it (l2_arbiter)
+  wire [21:0] d_inv_addr;
 
   l1d u_l1d (
     .clk        (clk),
@@ -269,7 +278,9 @@ module riscv_soc #(
     .main_addr  (d_main_addr),
     .main_din   (d_main_din),
     .main_dout  (d_main_dout),
-    .main_stall (d_main_stall)
+    .main_stall (d_main_stall),
+    .inv_csb    (d_inv_csb),
+    .inv_addr   (d_inv_addr)
   );
 
   // ---------------- freeze logic ----------------
@@ -358,6 +369,8 @@ module riscv_soc #(
                      rd_src == 2'd1 ? sys_rdata :
                      rd_src == 2'd2 ? dev_rdata : rom_rdata;
 
+  wire        acc_irq;                 // from the accelerator (below)
+
   // ---------------- CLINT, PLIC, UART ----------------
   // An access reaches them when it enters the memory stage, like SYSCTRL: an instruction
   // there always finishes, so each happens exactly once. A load or store that an interrupt
@@ -370,7 +383,7 @@ module riscv_soc #(
     .addr      (dreq_addr),
     .wdata     (dreq_wdata),
     .rdata     (dev_rdata),
-    .accel_irq (1'b0),                 // the accelerator's interrupt: milestone 9 (ACC-1)
+    .accel_irq (acc_irq),              // a job has ended (ACC-1); a level, software clears it
     .msip      (clint_msip),
     .mtip      (clint_mtip),
     .meip      (plic_meip),
@@ -424,13 +437,13 @@ module riscv_soc #(
   end
 
   // ---------------- matrix-multiply accelerator ----------------
-  wire         x_csb, x_web, x_stall;
-  wire [13:0]  x_addr;                 // DMA line address: the first 256 KB of RAM
-  wire [127:0] x_din, x_dout;
-  wire         acc_busy, acc_done;
+  wire         acc_csb, acc_web, acc_stall, acc_err;
+  wire [27:0]  acc_maddr;              // DMA line address: byte address bits 31:4
+  wire [127:0] acc_mdin, acc_mdout;
+  wire         acc_busy, acc_done;     // for testbenches; software reads STATUS
 
   // Default parameters (8x8 array, matrices up to 16x16, 16-bit data, 40-bit
-  // accumulators, 14-bit line addresses). No overrides here: in the
+  // accumulators, 28-bit line addresses). No overrides here: in the
   // hierarchical chip build u_accel is the hardened matmul_accel macro.
   matmul_accel u_accel (
     .clk     (clk),
@@ -442,15 +455,42 @@ module riscv_soc #(
     .rdata   (acc_rdata),
     .busy    (acc_busy),
     .done    (acc_done),
-    .m_csb   (x_csb),
-    .m_web   (x_web),
-    .m_addr  (x_addr),
-    .m_din   (x_din),
-    .m_dout  (x_dout),
-    .m_stall (x_stall)
+    .irq     (acc_irq),
+    .m_csb   (acc_csb),
+    .m_web   (acc_web),
+    .m_addr  (acc_maddr),
+    .m_din   (acc_mdin),
+    .m_dout  (acc_mdout),
+    .m_stall (acc_stall),
+    .m_err   (acc_err)
   );
 
+  // DMA guard: only lines in RAM (0x8000_0000 - 0x83FF_FFFF, line address bits 27:22 = 100000)
+  // reach the L2. Any other request is taken at once and never reaches memory: a read answers
+  // zeros in the next cycle, a write is dropped, and the accelerator records an error (STATUS
+  // bit 2). This keeps the DMA away from the boot ROM and the devices, also when a job runs off
+  // the end of RAM. It cannot keep it out of OpenSBI's part of RAM: the driver must give it
+  // correct buffers (the DMA, like any device without an IOMMU, is not checked by PMP).
+  // The accelerator has at most one request outstanding, so a refused one never overlaps another.
+  wire         x_csb, x_web, x_stall;
+  wire [21:0]  x_addr;                 // line address in RAM
+  wire [127:0] x_din, x_dout;
+  wire         acc_in_ram = (acc_maddr[27:22] == 6'b100000);
+  wire         acc_bad    = ~acc_csb & ~acc_in_ram;
+  reg          acc_refused;            // a refused request was taken at the last edge
+  always @(posedge clk)
+    if (rst_sync) acc_refused <= 1'b0;
+    else          acc_refused <= acc_bad;
+  assign x_csb     = acc_csb | ~acc_in_ram;
+  assign x_web     = acc_web;
+  assign x_addr    = acc_maddr[21:0];
+  assign x_din     = acc_mdin;
+  assign acc_stall = (acc_refused | acc_bad) ? 1'b0 : x_stall;
+  assign acc_mdout = acc_refused ? 128'd0 : x_dout;
+  assign acc_err   = acc_bad;
+
   // ---------------- L2 (shared by L1I, L1D and the accelerator DMA) ----------------
+  // l2_arbiter also sends the L1D its drop requests (coherent DMA, see the top of this file).
   wire        l2_csb, l2_web, l2_stall;
   wire [21:0] l2_addr;
   wire [127:0] l2_din, l2_dout;
@@ -470,7 +510,7 @@ module riscv_soc #(
     .d_stall  (d_main_stall),
     .x_csb    (x_csb),
     .x_web    (x_web),
-    .x_addr   ({8'd0, x_addr}),
+    .x_addr   (x_addr),
     .x_din    (x_din),
     .x_dout   (x_dout),
     .x_stall  (x_stall),
@@ -479,7 +519,9 @@ module riscv_soc #(
     .l2_addr  (l2_addr),
     .l2_din   (l2_din),
     .l2_dout  (l2_dout),
-    .l2_stall (l2_stall)
+    .l2_stall (l2_stall),
+    .inv_csb  (d_inv_csb),
+    .inv_addr (d_inv_addr)
   );
 
   l2 u_l2 (

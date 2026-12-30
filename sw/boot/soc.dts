@@ -81,6 +81,7 @@
 			reg = <0x40000000 0x2000>;
 			interrupt-parent = <2>;
 			interrupts = <2>;
+			dma-coherent;
 		};
 	};
 };

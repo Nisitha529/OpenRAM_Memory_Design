@@ -12,7 +12,8 @@ the same description keeps the two the same. Check it with dtc where dtc exists:
 
 mtime counts clock cycles, so timebase-frequency is the clock frequency; the UART's
 clock-frequency too. The core has the Sv32 MMU since milestone 5 (mmu-type "riscv,sv32"); the kernel
-without virtual memory of milestone 4 does not use it. zicntr: cycle, time and instret.
+without virtual memory of milestone 4 does not use it. zicntr: cycle, time and instret. The
+accelerator is marked dma-coherent: its DMA keeps the L1D up to date in hardware (MEM-2).
 """
 import struct
 import sys
@@ -85,6 +86,8 @@ def tree(clock):
                 ("compatible", ("strings", ["rv32soc,matmul-accel"])),
                 ("reg", cell(0x40000000, 0x2000)),
                 ("interrupt-parent", cell(PLIC)), ("interrupts", cell(2)),
+                # its DMA is coherent with the L1D in hardware (docs/accelerator_coherent_dma_proposal.md)
+                ("dma-coherent", ("empty", None)),
             ]),
         ]),
     ])

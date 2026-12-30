@@ -156,7 +156,7 @@ came from FPGA resources, not memory. For 4096, the memory side is exactly what 
 | Register | Today | For 4096 |
 |---|---|---|
 | Matrix sizes M, K, P | 5 bits each, packed in one register (≤ 16) | 13 bits each (≤ 4096), so separate registers |
-| Base addresses of A, B, C | 14-bit line address (256 KB) | at least 23 bits (128 MiB) |
+| Base addresses of A, B, C | 28-bit line address: full 32-bit addresses, since 2026-12-30 (14 bits, 256 KB, before) | enough already (at least 23 bits, 128 MiB) |
 | **Row pitch** of A, B, C (new) | — | the distance in memory from one row to the next |
 
 **Why row pitch is needed:** a block of a large matrix is not one contiguous piece of memory. In a

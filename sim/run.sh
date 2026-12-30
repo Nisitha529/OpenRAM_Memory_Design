@@ -1,6 +1,7 @@
 #!/bin/bash
 # Simulation runner.
-#   sim/run.sh l1d              unit test: random traffic into L1D + DRAM (write-through)
+#   sim/run.sh l1d              unit test: random traffic into L1D + DRAM (write-through), with lines
+#                               dropped as the accelerator's DMA writes them (coherent DMA)
 #   sim/run.sh divider          unit test: random divides, some dropped halfway
 #   sim/run.sh uart             unit test: the 16550 UART (registers, serial lines, FIFOs, interrupts)
 #   sim/run.sh plic             unit test: the PLIC against a model, with 2 and with 31 sources
@@ -11,6 +12,10 @@
 #   sim/run.sh rust [full]      the bare-metal Rust program (sw/rust, milestone 3) on the cached SoC:
 #                               console, a typed line by interrupt, a RAM test (quick: 1 MB in both
 #                               modes; full: all 64 MB, about 10 minutes in Verilator)
+#   sim/run.sh rust-accel [full] the bare-metal Rust test of the accelerator's registers (the driver's
+#                               register code, milestone 8) on the cached SoC: products by DMA and through
+#                               registers, with polling and interrupts, wrong requests, stopped jobs
+#                               (quick: 66 sizes, seconds; full: all 4096 sizes, about 7 minutes)
 #   sim/run.sh harness [opts]   the dedicated Verilator program (sim/harness/): the SoC from its boot
 #                               ROM, memory and console in C++; options as in sim/harness/main.cpp, e.g.
 #                               --load 0x80000000 ../sw/rust_demo_quick.hex --input -  (paths from sim/)
@@ -20,6 +25,9 @@
 #                               run a few commands; passes when the shell answers (about 4 minutes)
 #   sim/run.sh linux-rust       milestone 7: boot the kernel with Rust (sw/linux/build_rust.sh builds it), load
 #                               the Rust sample modules with insmod; passes when they have run
+#   sim/run.sh linux-matmul     milestone 8: the same kernel with the real accelerator: load its Rust driver
+#                               (sw/linux/matmul), multiply random matrices of every size in every way the
+#                               driver has, unload it
 #   sim/run.sh linux-mmu [n]    milestone 6: boot OpenSBI and Linux with virtual memory (sw/linux/build.sh
 #                               mmu builds them into /data/buildroot/output-mmu/images) n times
 #                               (default 1), log in, run a few commands; passes when the shell answers
@@ -32,9 +40,9 @@
 #   sim/run.sh random [n] [s]   n random programs from seed s, compared with Spike in the same way
 #                               (default 200 from seed 1)
 #   sim/run.sh all              all of the above except the array and accelerator unit tests: every
-#                               program in both modes + register compare, then test_matmul
-#                               (accelerator) on the cached SoC, the quick Rust program and the
-#                               official tests
+#                               program in both modes + register compare, then test_matmul and
+#                               test_dma (accelerator, coherent DMA) on the cached SoC, the quick Rust
+#                               programs and the official tests
 #   sim/run.sh gl-ideal  <prog> gate-level core netlist (from OpenLane), perfect memories
 #   sim/run.sh gl-cached <prog> gate-level core netlist inside the cache hierarchy
 #   sim/run.sh gl-all           both programs in both gate-level modes
@@ -52,7 +60,8 @@
 #   UART_RX=<file> characters to type into the UART once the program listens (tb_soc +uart_rx)
 #   SRAM_TECH=scn4m_subm|sky130|ff selects the cache memories (see below)
 # <prog> is a test name from sw/ (test_core, test_mem, test_bytes, test_muldiv, test_csr, test_trap,
-# test_atomic, test_fencei, test_irq, test_fault, test_devices, test_user, test_super, test_vm).
+# test_atomic, test_fencei, test_irq, test_fault, test_devices, test_user, test_super, test_vm;
+# test_matmul and test_dma only cached: they need the accelerator, test_dma with MEM_BITS=20).
 set -e
 cd "$(dirname "$0")"
 ROOT=..
@@ -74,9 +83,10 @@ case "${SRAM_TECH:-scn4m_subm}" in
   ff)         sram() { echo "$ROOT/rtl/mem_ff/$1.v"; } ;;
   *) echo "unknown SRAM_TECH=$SRAM_TECH"; exit 1 ;;
 esac
-# (l2_use_array is always flip-flops, in rtl/mem/)
+# (l2_use_array and l1d_tag_array are always flip-flops, in rtl/mem/: the L1D's tag array has the
+# drop port for coherent DMA, which an SRAM macro cannot have; build_tb takes rtl/mem/*.v)
 L1I="$ROOT/cache/output/l1i/l1i.v $(sram l1i_tag_array)"
-L1D="$ROOT/cache/output/l1d/l1d.v $(sram l1d_tag_array)"
+L1D="$ROOT/cache/output/l1d/l1d.v"
 L1DATA="$(sram sram_128x32_1r1w)"
 L2="$ROOT/cache/output/l2/l2.v $(sram l2_tag_array) $(sram l2_data_array)"
 
@@ -99,7 +109,7 @@ pick_sim() {  # prog
     icarus)    echo icarus ;;
     verilator) have_verilator || { echo "SIM=verilator needs Verilator 5 or newer" >&2; exit 1; }
                echo verilator ;;
-    "")        case $1 in test_matmul|rust_demo*) have_verilator && { echo verilator; return; } ;; esac
+    "")        case $1 in test_matmul|rust_*) have_verilator && { echo verilator; return; } ;; esac
                echo icarus ;;
     *)         echo "unknown SIM=$SIM (icarus or verilator)" >&2; exit 1 ;;
   esac
@@ -108,7 +118,8 @@ pick_sim() {  # prog
 build_prog() { make -s -C $ROOT/sw "$1.hex" >/dev/null; }
 
 run_l1d() {
-  iverilog -g2005 -o $BUILD/tb_l1d.vvp tb_l1d.v models/dram.v $ROOT/rtl/mem/ff_ram_1r1w.v $L1D $L1DATA
+  iverilog -g2005 -o $BUILD/tb_l1d.vvp tb_l1d.v models/dram.v $ROOT/rtl/mem/ff_ram_1r1w.v $ROOT/rtl/mem/l1d_tag_array.v \
+    $L1D $L1DATA
   (cd $BUILD && vvp -n tb_l1d.vvp) | quiet | tee $BUILD/l1d.log
   grep -q '^PASS' $BUILD/l1d.log
 }
@@ -427,12 +438,19 @@ run_rust() {  # [full]
   fi
 }
 
+# The Rust test of the accelerator's registers: quick, or full (all 4096 sizes)
+run_rust_accel() {  # [full]
+  make -s -C $ROOT/sw rust > /dev/null || { echo "RUST    : the program does not build (see run_rust)"; return 1; }
+  if [ "${1:-}" = full ]; then prog=rust_accel; else prog=rust_accel_quick; fi
+  SRAM_TECH=ff MAX_CYCLES=${MAX_CYCLES:-1500000000} ./run.sh cached $prog
+}
+
 # The dedicated Verilator program: always the flip-flop memories (the OpenRAM models print
 # every access), and an empty accelerator unless ACCEL=1 (it would be evaluated every cycle).
 build_harness() {
   have_verilator || { echo "the harness needs Verilator 5"; exit 1; }
   if [ "${ACCEL:-0}" = 1 ]; then accel="$ROOT/rtl/accel/*.v"; hdir=harness_accel; else accel="harness/accel_stub.v"; hdir=harness; fi
-  verilator --cc --exe --build -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style \
+  verilator --cc --exe --build --savable -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style \
     -Wno-TIMESCALEMOD --top-module harness -CFLAGS "-O3 -march=native" -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O2" -j 0 \
     -Mdir $BUILD/$hdir -o Vharness \
     harness/harness.v "$PWD/harness/main.cpp" $ROOT/rtl/soc/*.v $ROOT/rtl/mem/*.v $accel $CORE \
@@ -501,6 +519,31 @@ run_linux_rust() {
      && grep -q "Rust minimal sample (init)" $BUILD/linux_rust.log \
      && grep -q "Rust minimal sample (exit)" $BUILD/linux_rust.log; then
     echo "LINUX   : PASS (the Rust modules loaded and ran)"
+  else
+    echo "LINUX   : FAIL"; return 1
+  fi
+}
+
+# Milestone 8: the same kernel and the real accelerator. It loads the driver (sw/linux/matmul), runs its
+# test program for every size and every mode, and unloads the driver again.
+run_linux_matmul() {
+  fw=${LINUX_MMU:-/data/buildroot/output-mmu/images}/fw_jump.bin
+  image=${LINUX_RUST:-/data/rust-kernel/build/arch/riscv/boot/Image}
+  for f in "$fw" "$image"; do
+    [ -f "$f" ] || { echo "LINUX   : no $f (sw/linux/build.sh mmu, sw/linux/build_rust.sh)"; return 1; }
+  done
+  ACCEL=1 build_harness
+  if ( set -o pipefail
+       $HARNESS --load 0x80000000 "$fw" --load 0x80400000 "$image" \
+         --send-after "login:" 'root\n' --send-after "# " 'insmod /lib/modules/matmul_accel.ko\n' \
+         --send-after "# " 'matmul_test\n' --send-after "# " 'cat /proc/interrupts\n' \
+         --send-after "# " 'rmmod matmul_accel\n' --send-after "# " 'ls /dev/matmul0\n' \
+         --send-after "# " 'echo M8 $((6*7))\n' --stop-on "M8 42" --max-cycles 10000000000 \
+         2>&1 | tee $BUILD/linux_matmul.log ) \
+     && grep -q "^matmul_test: PASS" $BUILD/linux_matmul.log \
+     && grep -q "/dev/matmul0: No such file" $BUILD/linux_matmul.log \
+     && ! grep -qE "matmul_accel .*(did not end|failed|without an interrupt)|WARNING:|BUG:|Oops" $BUILD/linux_matmul.log; then
+    echo "LINUX   : PASS (the driver multiplies matrices of every size)"
   else
     echo "LINUX   : FAIL"; return 1
   fi
@@ -608,11 +651,13 @@ case "$1" in
   divider) run_divider ;;
   uart)    run_uart ;;
   rust)    run_rust "${2:-}" ;;
+  rust-accel) run_rust_accel "${2:-}" ;;
   harness) shift; build_harness; $HARNESS "$@" ;;
   harness-check) run_harness_check ;;
   linux)   run_linux "${2:-}" ;;
   linux-mmu) run_linux_mmu "${2:-1}" ;;
   linux-rust) run_linux_rust ;;
+  linux-matmul) run_linux_matmul ;;
   plic)    run_plic ;;
   params)  run_params ;;
   official) shift; run_official "$@" ;;
@@ -639,9 +684,12 @@ case "$1" in
     done
     # accelerator (DMA) vs software: cached SoC only, about 850k cycles
     MAX_CYCLES=3000000 run_prog cached test_matmul || bad="$bad test_matmul"
+    # coherent DMA: no flush or invalidate, buffers above 256 KB (1 MB modelled), refused addresses
+    MEM_BITS=20 run_prog cached test_dma || bad="$bad test_dma"
     # the bare-metal Rust program, with 1 MB of RAM tested (sim/run.sh rust full: all of it)
     if rustup target list --installed 2>/dev/null | grep -q riscv32im-unknown-none-elf; then
       run_rust || bad="$bad rust"
+      run_rust_accel || bad="$bad rust-accel"
       if have_verilator; then run_harness_check || bad="$bad harness"; fi
     else echo "RUST    : skipped, no riscv32im-unknown-none-elf target (rustup target add ...)"; fi
     run_official || bad="$bad official"

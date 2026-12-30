@@ -1,0 +1,3 @@
+# matmul_accel.ko: the driver, with the register code of matmul_regs.rs as a Rust module.
+# sw/linux/build_rust.sh builds it against the kernel with Rust.
+obj-m := matmul_accel.o

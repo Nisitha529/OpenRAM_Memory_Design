@@ -13,6 +13,11 @@
 //     the others see stall = 1, so they can't mistake the response for theirs.
 //   * A port's stall never depends on that same port's csb, which keeps the
 //     L1 (csb depends on stall) -> arbiter -> L1 path free of combinational loops.
+//   * Coherent DMA (docs/accelerator_coherent_dma_proposal.md): for every DMA write that
+//     goes through, the L1D gets a drop request for that line in the next cycle
+//     (inv_csb / inv_addr, from flip-flops), and drops its copy if it has one. One cycle
+//     later is soon enough: the L2 answers the write no earlier than that cycle, so the
+//     accelerator's done (raised after the answer) follows the drop.
 module l2_arbiter #(
   parameter ADDR_WIDTH = 14,
   parameter LINE_WIDTH = 128
@@ -48,7 +53,11 @@ module l2_arbiter #(
   output     [ADDR_WIDTH-1:0] l2_addr,
   output     [LINE_WIDTH-1:0] l2_din,
   input      [LINE_WIDTH-1:0] l2_dout,
-  input                       l2_stall
+  input                       l2_stall,
+
+  // L1D drop request: the line of the DMA write that went through at the last edge
+  output                      inv_csb,
+  output reg [ADDR_WIDTH-1:0] inv_addr
 );
 
   localparam OWN_I = 2'd0, OWN_D = 2'd1, OWN_X = 2'd2;
@@ -75,6 +84,19 @@ module l2_arbiter #(
   assign i_dout = l2_dout;
   assign d_dout = l2_dout;
   assign x_dout = l2_dout;
+
+  reg inv_q;
+  assign inv_csb = ~inv_q;
+  always @(posedge clk) begin
+    if (rst) begin
+      inv_q    <= 1'b0;
+      inv_addr <= {ADDR_WIDTH{1'b0}};
+    end else begin
+      inv_q <= x_go & ~x_web;
+      if (x_go)
+        inv_addr <= x_addr;
+    end
+  end
 
   always @(posedge clk) begin
     if (rst) begin

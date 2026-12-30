@@ -1,8 +1,10 @@
 #!/bin/bash
-# Build Linux with Rust for the SoC (milestone 7): Linux 6.18.7 with rust-rv32-6.18.patch, built with
-# LLVM, with the Rust samples rust_minimal and rust_print as modules in the RAM disk.
+# Build Linux with Rust for the SoC (milestones 7 and 8): Linux 6.18.7 with rust-rv32-6.18.patch, built
+# with LLVM. In the RAM disk: the Rust samples rust_minimal and rust_print, and the accelerator's driver
+# (matmul/) as modules, and the driver's test program matmul_test.
 #   sw/linux/build_rust.sh      the result is <RK_TOP>/build/arch/riscv/boot/Image; run it with
-#                               sim/run.sh linux-rust (OpenSBI comes from sw/linux/build.sh mmu)
+#                               sim/run.sh linux-rust and sim/run.sh linux-matmul (OpenSBI comes from
+#                               sw/linux/build.sh mmu)
 # Needs the milestone-6 Buildroot build first (sw/linux/build.sh mmu): its kernel source download, its
 # kernel configuration and its BusyBox RAM disk.
 #   RK_TOP   where the tools and the build go (default /data/rust-kernel). The first run downloads
@@ -11,6 +13,7 @@
 # Tool versions: Linux 6.18.7 needs LLVM 15, rustc 1.78 and bindgen 0.65.1 or newer; these are of its
 # time (late 2025), so that its Rust code, which uses unstable compiler features, builds.
 set -e
+umask 022                        # the RAM disk: files that only root can change
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=${RK_TOP:-/data/rust-kernel}
 BR=${BR_TOP:-/data/buildroot}
@@ -53,13 +56,20 @@ scripts/config --file "$TOP/build/.config" --enable MODULES --enable MODULE_UNLO
   --set-str INITRAMFS_SOURCE "$TOP/initramfs.cpio" --set-str LOCALVERSION "-rust"
 $KMAKE O="$TOP/build" olddefconfig
 
-# 6. Two passes: the kernel and the modules with Buildroot's RAM disk; then the modules appended to
-#    it in /lib/modules (Linux unpacks cpio archives laid one after another), and the kernel linked again
+# 6. Two passes: the kernel and the modules with Buildroot's RAM disk; then the modules (in
+#    /lib/modules) and the test program (in /usr/bin) appended to it (Linux unpacks cpio archives laid
+#    one after another), and the kernel linked again. The accelerator's driver is built outside the
+#    kernel's source, from a copy, so that nothing of the build lands in the repository.
 cp "$BR/output-mmu/images/rootfs.cpio" "$TOP/initramfs.cpio"
 $KMAKE O="$TOP/build" -j"$(nproc)"
-rm -rf "$TOP/modroot" && mkdir -p "$TOP/modroot/lib/modules"
-cp "$TOP/build/samples/rust/"*.ko "$TOP/modroot/lib/modules/"
-( cd "$TOP/modroot" && find lib | cpio -o -H newc --owner=0:0 --quiet > "$TOP/modules.cpio" )
+mkdir -p "$TOP/matmul"
+cp "$HERE/matmul/"{Kbuild,matmul_accel.rs,matmul_regs.rs} "$TOP/matmul/"
+$KMAKE O="$TOP/build" M="$TOP/matmul" modules
+rm -rf "$TOP/modroot" && mkdir -p "$TOP/modroot/lib/modules" "$TOP/modroot/usr/bin"
+cp "$TOP/build/samples/rust/"*.ko "$TOP/matmul/matmul_accel.ko" "$TOP/modroot/lib/modules/"
+"$BR/output-mmu/host/bin/riscv32-buildroot-linux-uclibc-gcc" -std=gnu11 -O2 -Wall -s \
+  -o "$TOP/modroot/usr/bin/matmul_test" "$HERE/matmul/matmul_test.c"
+( cd "$TOP/modroot" && find lib usr | cpio -o -H newc --owner=0:0 --quiet > "$TOP/modules.cpio" )
 cat "$BR/output-mmu/images/rootfs.cpio" "$TOP/modules.cpio" > "$TOP/initramfs.cpio"
 $KMAKE O="$TOP/build" -j"$(nproc)"
-ls -la "$TOP/build/arch/riscv/boot/Image" "$TOP/build/samples/rust/"*.ko
+ls -la "$TOP/build/arch/riscv/boot/Image" "$TOP/modroot/lib/modules/"*.ko

@@ -5,8 +5,9 @@
 //   2. software product into CREF (shift-add multiply, 64-bit accumulate),
 //      timed with the SYSCTRL cycle counter
 //   3. fill C with a marker through the cache, so L1D holds stale lines of C
-//   4. accelerator: flush L1D (no effect now), start a DMA job, poll done, invalidate L1D,
-//      timed the same way
+//   4. accelerator: start a DMA job and poll done, timed the same way (from the start to done).
+//      No flush and no invalidate: the L1D is write-through, and it drops every line the DMA
+//      writes (coherent DMA, docs/accelerator_coherent_dma_proposal.md)
 //   5. compare C with CREF word by word (backwards)
 // Cycle counts go to the perf slots: Perf[2n] software, Perf[2n+1] accelerator.
 #include "common.h"
@@ -84,7 +85,6 @@ run_test:
   addi t1, t1, 4
   addi t0, t0, -1
   bnez t0, 1b
-  lw   a6, 4(s5)                  // start of accelerator
 
   // ---- 4. accelerator DMA job, timed ----
   li   s8, ACC
@@ -99,20 +99,13 @@ run_test:
   or   t0, t0, t1
   or   t0, t0, s0
   sw   t0, 8(s8)
-  li   t0, 1                      // flush L1D: no effect since the L1D is write-through
-  sw   t0, 0(s5)
-2:lw   t0, 0(s5)
-  bnez t0, 2b
+  lw   a6, 4(s5)                  // start of accelerator
   li   t0, 3                      // start a DMA job
   sw   t0, 0(s8)
 3:lw   t0, 4(s8)                  // poll STATUS.done
   andi t0, t0, 2
   beqz t0, 3b
-  li   t0, 2                      // invalidate L1D: drop the stale C markers
-  sw   t0, 0(s5)
-4:lw   t0, 0(s5)
-  bnez t0, 4b
-  lw   s9, 4(s5)                  // end cycle
+  lw   s9, 4(s5)                  // end cycle: C can be read now
 
   // perf slots: [2n] software cycles, [2n+1] accelerator cycles
   li   t0, PERF_BASE
@@ -124,8 +117,8 @@ run_test:
   sw   t1, 4(t0)
 
   // ---- 5. compare C with CREF (2*M*P words), last word first ----
-  // Backwards, so the first reads hit the lines the marker fill left in the
-  // L1D: without the invalidate they would return the stale markers.
+  // Backwards, so the first reads go to the lines the marker fill left in the
+  // L1D: if the L1D had not dropped them, they would return the stale markers.
   addi gp, s3, 1                  // check id = test index + 1
   slli t0, s4, 1
   slli t1, s4, 3

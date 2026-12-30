@@ -1,6 +1,6 @@
 # Project Roadmap
 
-**Updated:** 2026-12-23
+**Updated:** 2026-12-30
 
 This page shows where the project is going and the path for each part of it. The linked documents hold the details.
 
@@ -40,7 +40,7 @@ Work down the table. A milestone is finished only when its last column is true. 
 | **6. Full Linux (G1)** | Last registers OpenSBI needs | Larger caches | – | – | OpenSBI, Linux, BusyBox | It reaches a shell ten times in a row |
 | **7. Rust in the kernel** | – | – | – | – | Patched 32-bit kernel (run on the SoC instead of QEMU) | It loads a Rust module (**done**, 2026-12-25) |
 | **8. Rust driver, polling (G2)** | – | – | – | Version register, size check (both optional) | The driver | Results are right for every size from 1 to 16 |
-| **9. Interrupts and DMA** | – | Coherent DMA | Accelerator interrupt | Interrupt control, 32-bit addresses | DMA in the driver | The same test passes with DMA while other programs run |
+| **9. Interrupts and DMA** | – | Coherent DMA (**done**, 2026-12-30) | Accelerator interrupt | Interrupt control; 32-bit addresses (**done**, 2026-12-30) | DMA in the driver | The same test passes with DMA while other programs run |
 | **10. Out-of-order (G3)** | Out-of-order engine | Caches that keep working during a miss | – | – | In-order core as the reference | Milestones 1 to 9 pass again and every instruction matches |
 
 **What can run side by side:**
@@ -83,8 +83,8 @@ interrupts every few hundred cycles. It has machine and user mode, no supervisor
 Details: [linux_rust_proposal.md](linux_rust_proposal.md), section 3
 
 **Today:** 64 MB of RAM at `0x8000_0000`, two 512-byte L1 caches and a 2 KB L2. Below the RAM sit the devices,
-uncached; everything else is empty and faults. The L1D is write-through, so software only has to
-empty it after an accelerator job.
+uncached; everything else is empty and faults. The L1D is write-through, and since 2026-12-30 it
+drops every line the accelerator's DMA writes, so software never has to empty it.
 
 | Step | Build | Requirements | Milestone | Status |
 |---|---|---|---|---|
@@ -93,7 +93,7 @@ empty it after an accelerator job.
 | 3 | 64 MB of RAM at `0x8000_0000`. Everything below it is an uncached device or a fault. | MEM-1, MEM-3, TRAP-7 | 3 | **Done** (2026-12-23). The caches' tags grew by 8 bits; the OpenRAM tag macros were rebuilt (0.35 µm: DRC 0, LVS match). The testbench models 256 KB by default and all 64 MB on request. |
 | 4 | Translate addresses before the caches. The page-table walker reads through the L1D (write-through, so it sees every store) | VM-6, VM-7, VM-9 | 5 | **Done** (2026-12-25), with milestone 5 |
 | 5 | Larger caches: 4 KB for each L1 and 64 KB for the L2 | MEM-4 | 6 | Proposed for simulation only ([larger_caches_proposal.md](larger_caches_proposal.md)): Linux waits for a cache in 57 % of its cycles |
-| 6 | Hardware empties the L1D when an accelerator job ends, and `fence` makes sure earlier stores have arrived | MEM-2, ISA-6 | 9 | Emptying works in an experiment |
+| 6 | Coherent DMA: the L1D drops every line the accelerator's DMA writes (tag compare), with an ownership rule for software; this replaced "empty the L1D when a job ends". `fence` (ISA-6) has nothing to wait for: a store finishes only once the L2 has it | MEM-2, ISA-6 | 9, done early for 8 | **Done** (2026-12-30): [accelerator_coherent_dma_proposal.md](accelerator_coherent_dma_proposal.md), `sw/test_dma.S`; CPU cycle counts unchanged |
 | 7 | A handshake on each cache port, and an L1D that keeps working during a miss | OOO-6 | 10 | To do |
 
 Steps 1 and 2 are built. The other experiments ran on 2026-12-16 in a scratch copy and are not in the repository yet.
@@ -118,12 +118,13 @@ In simulation the boot code can simply be loaded into RAM. A real boot ROM is on
 Details: [fp16_accelerator_design.md](fp16_accelerator_design.md), [low_power_proposal.md](low_power_proposal.md),
 [scaling_4096_proposal.md](scaling_4096_proposal.md)
 
-**Today:** an 8 × 8 array for 16-bit integers, up to 16 × 16 matrices. It works from bare-metal programs, with DMA.
+**Today:** an 8 × 8 array for 16-bit integers, up to 16 × 16 matrices. It works from bare-metal programs, with DMA
+that is coherent with the L1D and takes full 32-bit addresses (since 2026-12-30).
 
 | Step | Build | Requirements | When |
 |---|---|---|---|
 | 1 | Nothing is required for the first driver. Worth adding: a version register, and an error for sizes it cannot handle | ACC-4, ACC-6 | Milestone 8 |
-| 2 | An interrupt that software can enable and clear, full 32-bit DMA addresses, a stop bit | ACC-1, ACC-2, ACC-3, ACC-5 | Milestone 9 |
+| 2 | An interrupt that software can enable and clear, full 32-bit DMA addresses (**done**, 2026-12-30, with a guard and an error bit for addresses outside RAM), a stop bit | ACC-1, ACC-2, ACC-3, ACC-5 | Milestone 9 |
 | 3 | fp16 inputs and fp32 results, with clock gating and zero skipping built in the same change | – | Own branch; merge after 8 |
 | 4 | Any size up to 4096: hardware loops, row pitches, a faster path to memory | – | After 9 |
 | 5 | Data reuse in on-chip SRAM, a faster clock or a bigger array | – | After working SRAM |
@@ -151,8 +152,8 @@ patch for Rust on 32-bit RISC-V is adapted to Linux 6.18.7, and that kernel load
 | 2 | A bare-metal Rust program: console, typed input, RAM test | 3 | **Done** (2026-12-23): `sim/run.sh rust full` |
 | 3 | Linux without virtual memory | 4 | **Done** (2026-12-24): `sw/linux/` (Buildroot, Linux 6.18.7, BusyBox), `sim/run.sh linux` reaches a shell |
 | 4 | OpenSBI, full Linux and BusyBox | 6 | **Done** (2026-12-25): `sw/linux/build.sh mmu`, `sim/run.sh linux-mmu 10` reaches a shell ten times in a row |
-| 5 | The Rust driver, copying data and polling | 8 | Steps 1 and 4 |
-| 6 | The Rust driver with interrupts and DMA | 9 | Coherent DMA, accelerator interrupt |
+| 5 | The Rust driver, polling. It can use DMA jobs on `dma_alloc_coherent` buffers: the DMA is coherent (2026-12-30) | 8 | Steps 1 and 4 |
+| 6 | The Rust driver with interrupts | 9 | Accelerator interrupt |
 
 **Fallback:** Linux does not officially support Rust on 32-bit RISC-V. If the patch causes trouble, the Rust register
 code can be linked into a small C driver.
@@ -211,12 +212,13 @@ map (RAM at `0x8000_0000`, the UART and the PLIC), so the chip must be built fro
 | No "run accelerator" instruction | It would freeze the core, and with it the timer interrupt that Linux depends on |
 | No floating point in the core | The kernel and programs are built without it |
 | Out-of-order comes after milestone 8 | The finished in-order core is the reference to compare against |
+| Coherent DMA through an ownership rule and line drops (2026-12-27) | The DMA keeps its full speed and the CPU keeps its small L1D to itself; no flush or invalidate in software. Chosen over letting the accelerator share the L1D ([accelerator_coherent_dma_proposal.md](accelerator_coherent_dma_proposal.md)) |
 
 **Open:**
 
 | Question | Decide before | Suggestion |
 |---|---|---|
-| How does the accelerator's direct memory path stay coherent? | Accelerator step 4 | Keep DMA going through the L2 until milestone 9 works, then compare checking the L2 with an uncached memory area |
+| How does the accelerator's direct memory path stay coherent? | Accelerator step 4 | The L1D side is solved (coherent DMA at the L2, 2026-12-30). A path that goes past the L2 would still have to check the L2 first, or use a memory area the CPU never caches |
 | Which FPGA board, if any? | Chip step 3 | Either vendor works; see [linux_rust_proposal.md](linux_rust_proposal.md) |
 | Where does large on-chip SRAM come from? | Accelerator step 5 | FreePDK45, because the sky130 OpenRAM macros had DRC and LVS errors |
 
@@ -225,9 +227,11 @@ map (RAM at `0x8000_0000`, the UART and the PLIC), so the chip must be built fro
 ## 5. Start here
 
 Milestones 1 to 7 are finished (2026-12-25): OpenSBI and Linux with virtual memory boot on the SoC to a shell ten
-times in a row (goal G1), and the kernel with Rust loads Rust modules there. These jobs do not depend on each other:
+times in a row (goal G1), and the kernel with Rust loads Rust modules there. Since 2026-12-30 the accelerator's DMA is
+coherent with the L1D and takes 32-bit addresses, so the driver can hand it ordinary kernel buffers. These jobs do not
+depend on each other:
 
-1. **Software:** milestone 8, the Rust driver for the accelerator with polling (software step 5).
+1. **Software:** milestone 8, the Rust driver for the accelerator with polling (software step 5), using DMA jobs.
 2. **Memory:** larger caches for simulation ([larger_caches_proposal.md](larger_caches_proposal.md)), waiting for a
    decision.
 3. **Chip:** tag the last version before milestone 3 and start the OpenLane run one night.

@@ -106,7 +106,7 @@ This project builds a minimal understanding of that full picture.
 | Cache | Size | Line | Organisation | SRAMs (OpenRAM, scn4m_subm 0.35 µm) |
 |---|---|---|---|---|
 | L1I | 512 B | 16 B | direct-mapped, read-only | `l1i_tag_array` 18b×32, `sram_128x32_1r1w` |
-| L1D | 512 B | 16 B | direct-mapped, write-through, byte write mask | `l1d_tag_array` 18b×32, `sram_128x32_1r1w` (same macro as L1I) |
+| L1D | 512 B | 16 B | direct-mapped, write-through, byte write mask, drop port for coherent DMA | `l1d_tag_array` 18b×32 (flip-flops, `rtl/mem/`), `sram_128x32_1r1w` (same macro as L1I) |
 | L2  | 2 KB | 32 B | 2-way, LRU, write-back | `l2_tag_array` 36b×32, 2× `l2_data_array` 256b×32, `l2_use_array` (flip-flops) |
 
 Notes:
@@ -114,6 +114,11 @@ Notes:
   "word" is a whole L1 line, so an L1 miss is exactly one L2 request.
 - The core uses byte addresses; the caches see `addr[25:2]`: 64 MB of RAM from `0x8000_0000`
   (milestone 3; until then 256 KB at address 0). The tags grew by 8 bits for it.
+- Coherent DMA (`docs/accelerator_coherent_dma_proposal.md`): the L1D's tag array is always
+  flip-flops (`rtl/mem/l1d_tag_array.v`) and has a drop port. For every DMA write the L2 takes,
+  `l2_arbiter` asks the L1D in the next cycle to drop that line; the tag array clears it if it
+  holds it (tag compare, so CPU data sharing the row stays). `cache/patch_l1d_invalidate.py`
+  wires the port into the generated `l1d.v`: rerun it after regenerating the L1D.
 - Byte / half-word stores: the L1D is generated with `write_size = 8`, which adds
   a 4-bit `wmask` port. OpenCache merges the masked bytes into the line it has
   read, so the data SRAM needs no write mask (same `sram_128x32_1r1w`). The L2 and
@@ -158,6 +163,7 @@ the `riscv32im-unknown-none-elf` target for `sw/rust/`.
 # 1. Cache controller RTL + SRAM configs (seconds)
 cd ~/OpenCache/generator
 for c in l1i l1d l2; do python3 opencache.py <repo>/cache/configs/$c.py; done
+python3 <repo>/cache/patch_l1d_invalidate.py     # the L1D's drop port (coherent DMA)
 
 # 2. SRAM macros (about 15 minutes, 3 in parallel)
 <repo>/cache/build_srams.sh
@@ -227,7 +233,7 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 
 | Test | Ideal memories | L1I + L1D + L2 + DRAM |
 |---|---|---|
-| `tb_l1d` (2000 random accesses with random byte masks, L1D alone, with tags spread over all 17 tag bits; the cache is invalidated four times in between) | – | PASS: DRAM holds every write one clock edge after the cache answers it, no flush |
+| `tb_l1d` (2000 random accesses with random byte masks, L1D alone, with tags spread over all 17 tag bits; the cache is invalidated four times in between; about 450 "DMA writes" change lines behind the cache and drop them, alone or in any cycle of a CPU access to another line; per set: dropping another tag keeps the held line a hit, dropping the held line makes the next read a miss, also at the very edge a miss installs it) | – | PASS: DRAM holds every write one clock edge after the cache answers it, no flush; every read after a drop sees the new data. Planted: no drop, a drop without the tag compare, the controller's write winning over a same-line drop: all caught |
 | `tb_uart` (the UART alone: reset values, every register, five line formats decoded from the tx pin, the divisor, both FIFOs with overrun, parity and framing errors, break both ways, every interrupt rule and their priority, the FIFOs off, loopback, the FIFO reset bits) | – | PASS, 218 checks; 14 of 14 planted bugs caught |
 | `tb_plic` (the PLIC alone: the rules one by one, then 200,000 cycles of random interrupt levels and register accesses against a model of the specification; with 2 sources and with 31 sources, 3 contexts, 5-bit priorities) | – | PASS, 516,115 and 716,522 checks; 11 of 11 planted bugs caught |
 | `test_core` (all instruction types, hazards, `jalr` to odd addresses) | PASS, 724 cycles | PASS, 994 cycles |
@@ -500,12 +506,12 @@ The chip therefore uses an **8×8 array with tiling**; 16×16 stays a parameter.
 - Synthesis (N = 8): 179 k cells, **2.03 mm²** (64 PEs ≈ 1.27 mm², buffers
   ≈ 0.75 mm², mostly the 40-bit C buffer).
 
-**Step 3 – DMA + SoC integration (done)**
+**Step 3 – DMA + SoC integration (done; coherent since 2026-12-30)**
 
 ```
- CPU writes A, B (cached, written through)  ->  CTRL = 3  ->  poll STATUS.done
-     ->  SYSCTRL invalidate  ->  CPU reads C (cached)
+ CPU writes A, B (cached, written through)  ->  CTRL = 3  ->  poll STATUS.done  ->  CPU reads C (cached)
  Accelerator: DMA reads A, B lines from the L2 -> 8x8 tiles -> DMA writes C lines
+              (each C line written: the L1D drops its copy, so the CPU's reads bring the new data)
 ```
 
 - `matmul_accel` has a DMA port (OpenCache main protocol, 128-bit lines) and
@@ -515,7 +521,8 @@ The chip therefore uses an **8×8 array with tiling**; 16×16 stays a parameter.
 - Memory layout: A `int32[M][K]`, B `int32[K][P]` (16-bit values), C
   `int64[M][P]` (low word first), row-major, 16-byte-aligned bases. C is written
   in whole 16-byte lines: reserve its size rounded up to 16 bytes.
-- `l2_arbiter` has a third requester (priority L1D > L1I > DMA).
+- `l2_arbiter` has a third requester (priority L1D > L1I > DMA), and sends the L1D a drop
+  request for every DMA write it lets through.
 - `riscv_soc` address map (`rtl/soc/addr_map.v`; the standard devices where QEMU's `virt` board has them):
 
 | Address | Device |
@@ -525,36 +532,45 @@ The chip therefore uses an **8×8 array with tiling**; 16×16 stays a parameter.
 | `0x0C00_0000`–`0x0FFF_FFFF` | PLIC, the interrupt controller (see Devices) |
 | `0x1000_0000`–`0x1000_00FF` | UART, 16550-compatible, registers 4 bytes apart (see Devices) |
 | `0x4000_0000`–`0x4000_1FFF` | `matmul_accel` (not cached) |
-| `0x4001_0000` | SYSCTRL: write bit 1 invalidate L1D; read bit 0 busy. Bit 0 (flush) is accepted and does nothing |
+| `0x4001_0000` | SYSCTRL: write bit 1 invalidate L1D (not needed after DMA jobs since 2026-12-30; kept for debugging); read bit 0 busy. Bit 0 (flush) is accepted and does nothing |
 | `0x4001_0004` | CYCLES: free-running cycle counter |
 | `0x8000_0000`–`0x83FF_FFFF` | RAM, 64 MB, through the caches. Programs start at `0x8000_0000` |
 | anything else | nothing: an access there traps as an access fault |
 
-- The accelerator's DMA uses 14-bit line addresses, so its matrices must lie in the first
-  256 KB of RAM until it gets 32-bit addresses (milestone 9). Software may give it full
-  addresses (`0x8001_0000`); it uses their low bits.
+- The DMA takes full 32-bit addresses (the base registers keep bits 31:4 and read them back,
+  ACC-3). A guard in `riscv_soc` lets only lines in RAM through: any other request is refused
+  (a read gives zeros, a write is dropped), the job still ends, and STATUS bit 2 shows the
+  error until the next start. It keeps the DMA off the boot ROM and the devices, also when a
+  job runs off the end of RAM; it cannot keep it out of OpenSBI's part of RAM.
 
-- **Coherence**: the DMA works at the L2, below the L1D. The L1D is write-through,
-  so A and B are already in the L2 when the job starts; after it, software
-  invalidates the L1D (it may hold stale copies of C). OpenCache has
-  no invalidate, so SYSCTRL resets the L1D (clears every tag). SYSCTRL first
-  blocks new L1D requests and waits for the cache to be idle; the core simply
-  freezes if it needs data memory meanwhile.
+- **Coherence** (`docs/accelerator_coherent_dma_proposal.md`): the DMA works at the L2, below
+  the L1D, and no software flush or invalidate is needed. The L1D is write-through, so A and B
+  are already in the L2 when the job starts; every line the DMA writes is dropped from the L1D,
+  so after DONE the CPU's reads of C bring the new data. Software keeps one rule: from the store
+  that starts a job until STATUS shows done, it does not touch A, B or C, and they fill whole
+  16-byte lines. The device tree marks the accelerator `dma-coherent`.
 
 `sw/test_matmul.S` (cached SoC) – random A, B; software product (shift-add
-multiply, the core has no `mul`) vs. accelerator DMA job; C pre-filled with a
-marker through the L1D and compared backwards so stale lines would be caught:
+multiply) vs. accelerator DMA job; C pre-filled with a marker through the L1D and
+compared backwards right after DONE, with no invalidate, so stale lines would be caught:
 
-| Product | Software | Accelerator (DMA + compute + invalidate) | Speed-up |
+| Product | Software | Accelerator (start to done) | Speed-up |
 |---|---|---|---|
-| 16×16 · 16×16 | 693 412 cycles | 2 724 cycles | ≈ 255× |
-| 5×13 · 13×11 | 120 897 cycles | 871 cycles | ≈ 140× |
+| 16×16 · 16×16 | 693 410 cycles | 2 634 cycles | ≈ 263× |
+| 5×13 · 13×11 | 120 880 cycles | 820 cycles | ≈ 147× |
 
-Removing the invalidate makes the program fail (CPU reads stale C markers). The flush
-it still writes has no effect: without it the program passes, where the old write-back
-L1D failed (DMA read stale A/B). `sim/run.sh all` includes
-this test; the accelerator unit test (`sim/run.sh accel [N]`) adds 6 DMA jobs
-against a memory model (N = 8, 4, 16 pass).
+(Before 2026-12-30 the accelerator column also held a flush and an L1D invalidate: 2 724 and
+871 cycles. The DMA itself did not change: the old program gives the same cycle counts on the
+new SoC, to the cycle.)
+
+`sw/test_dma.S` (cached SoC, 1 MB modelled) checks coherent DMA with 4×4 jobs and buffers above
+256 KB: stale markers of C in the L1D, a second job on a C that was just read (buffer reuse), a
+line sharing C's L1D row that must stay a hit (timed with the cycle counter), a base outside RAM
+and a C that runs off the end of RAM (refused, STATUS bit 2, RAM unchanged), and the error
+clearing at the next start. Planted bugs (no drop, drops on reads, drops of another tag or the
+neighbouring line, no tag compare, no guard) all make it fail. `sim/run.sh all` includes both
+programs; the accelerator unit test (`sim/run.sh accel [N]`) adds 6 DMA jobs against a memory
+model, full 32-bit base addresses and the error bit (N = 8, 4, 16 pass).
 
 **Step 4 – OpenLane for the accelerator (done)**: `/data/OpenLane/designs/systolic_array`,
 configs in `asic/systolic_array/`, release LEF / metrics / gzipped netlist in
@@ -599,7 +615,9 @@ after diode insertion (a custom flow step) or manual ECO.
 **Gate-level check**: `sim/run.sh gl-accel` runs the accelerator unit test on the
 post-layout netlist (sky130 cell models): all 13 products, including the 6 DMA
 jobs, pass with the same cycle counts as the RTL (≈ 5 minutes) – checked for
-both accel_run3_hold and accel_run5_antenna.
+both accel_run3_hold and accel_run5_antenna. Those netlists have the DMA port from
+before 2026-12-30 (14-bit line addresses, no error input), so today's testbench no longer
+fits them: the accelerator must be hardened again first.
 
 ---
 
