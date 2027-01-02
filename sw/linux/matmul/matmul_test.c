@@ -194,7 +194,19 @@ static void check_errors(void)
 	check(2, 3, 4);			/* and the next good job works */
 }
 
-/* The largest job, in the best of 10 runs. The clock runs at 10 MHz, one tick per CPU cycle. */
+/*
+ * The kernel's timer interrupt comes every 4 ms and takes more than 1 ms on this SoC. Without this
+ * pause of 0 to 4 ms, runs of about the same length can all meet one.
+ */
+static void random_pause(void)
+{
+	uint64_t end = now_ns() + random32() % 4000000;
+
+	while (now_ns() < end)
+		;
+}
+
+/* The largest job, in the best of 20 runs. The clock runs at 10 MHz, one tick per CPU cycle. */
 static void measure(void)
 {
 	uint64_t start, best;
@@ -203,7 +215,7 @@ static void measure(void)
 	fill(b, MAX_ELEMS);
 	start = now_ns();
 	multiply(MAX_DIM, MAX_DIM, MAX_DIM);
-	printf("16 x 16 x 16 in clock cycles:\n  %-10s %7llu\n", "software",
+	printf("16 x 16 x 16 in clock cycles:\n  %-10s %7llu (with timer interrupts)\n", "software",
 	       (unsigned long long)(now_ns() - start) / 100);
 	for (unsigned int i = 0; i < MODES; i++) {
 		uint64_t wait = 0;
@@ -211,10 +223,11 @@ static void measure(void)
 		if (!(selected & 1u << i))
 			continue;
 		best = UINT64_MAX;
-		for (int run = 0; run < 10; run++) {
+		for (int run = 0; run < 20; run++) {
 			struct matmul_job job = new_job(MAX_DIM, MAX_DIM, MAX_DIM, modes[i].flags);
 			uint64_t t;
 
+			random_pause();
 			start = now_ns();
 			if (ioctl(fd, MATMUL_IOC_RUN, &job)) {
 				perror("16 x 16 x 16");

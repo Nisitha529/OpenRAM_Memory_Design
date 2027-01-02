@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build Linux with Rust for the SoC (milestones 7 and 8): Linux 6.18.7 with rust-rv32-6.18.patch, built
 # with LLVM. In the RAM disk: the Rust samples rust_minimal and rust_print, and the accelerator's driver
-# (matmul/) as modules, and the driver's test program matmul_test.
+# (matmul/) as modules, and the driver's tests matmul_test and matmul_busy.
 #   sw/linux/build_rust.sh      the result is <RK_TOP>/build/arch/riscv/boot/Image; run it with
 #                               sim/run.sh linux-rust and sim/run.sh linux-matmul (OpenSBI comes from
 #                               sw/linux/build.sh mmu)
@@ -57,7 +57,7 @@ scripts/config --file "$TOP/build/.config" --enable MODULES --enable MODULE_UNLO
 $KMAKE O="$TOP/build" olddefconfig
 
 # 6. Two passes: the kernel and the modules with Buildroot's RAM disk; then the modules (in
-#    /lib/modules) and the test program (in /usr/bin) appended to it (Linux unpacks cpio archives laid
+#    /lib/modules) and the tests (in /usr/bin) appended to it (Linux unpacks cpio archives laid
 #    one after another), and the kernel linked again. The accelerator's driver is built outside the
 #    kernel's source, from a copy, so that nothing of the build lands in the repository.
 cp "$BR/output-mmu/images/rootfs.cpio" "$TOP/initramfs.cpio"
@@ -69,6 +69,7 @@ rm -rf "$TOP/modroot" && mkdir -p "$TOP/modroot/lib/modules" "$TOP/modroot/usr/b
 cp "$TOP/build/samples/rust/"*.ko "$TOP/matmul/matmul_accel.ko" "$TOP/modroot/lib/modules/"
 "$BR/output-mmu/host/bin/riscv32-buildroot-linux-uclibc-gcc" -std=gnu11 -O2 -Wall -s \
   -o "$TOP/modroot/usr/bin/matmul_test" "$HERE/matmul/matmul_test.c"
+install -m 755 "$HERE/matmul/matmul_busy.sh" "$TOP/modroot/usr/bin/matmul_busy"
 ( cd "$TOP/modroot" && find lib usr | cpio -o -H newc --owner=0:0 --quiet > "$TOP/modules.cpio" )
 cat "$BR/output-mmu/images/rootfs.cpio" "$TOP/modules.cpio" > "$TOP/initramfs.cpio"
 $KMAKE O="$TOP/build" -j"$(nproc)"

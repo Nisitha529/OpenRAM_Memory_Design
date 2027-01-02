@@ -27,7 +27,9 @@ use rt::*;
 
 #[path = "../../../linux/matmul/matmul_regs.rs"]
 mod matmul_regs;
-use matmul_regs::{Buffers, Bus, Dims, JobError, Regs, MAX_ELEMS};
+use matmul_regs::{
+    Buffers, Bus, Dims, JobError, Regs, HAS_DMA, HAS_INTERRUPT, HAS_STOP, MAX_ELEMS,
+};
 
 const ACCEL: usize = 0x4000_0000;
 
@@ -285,6 +287,11 @@ extern "C" fn rust_main() -> ! {
         info.max_dim,
         info.features
     );
+    let needed = HAS_DMA | HAS_INTERRUPT | HAS_STOP;
+    if info.features & needed != needed {
+        println!("this test needs DMA, the interrupt and stop");
+        finish(1);
+    }
 
     // interrupts: only the accelerator
     write_reg(PLIC_PRIORITY + 4 * ACCEL_SOURCE as usize, 1);

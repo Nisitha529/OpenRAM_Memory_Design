@@ -28,6 +28,8 @@
 #   sim/run.sh linux-matmul     milestone 8: the same kernel with the real accelerator: load its Rust driver
 #                               (sw/linux/matmul), multiply random matrices of every size in every way the
 #                               driver has, unload it
+#   sim/run.sh linux-matmul busy   milestone 9: the same, but with DMA only, and while four other programs
+#                               use the accelerator, the caches and the memory (matmul_busy.sh)
 #   sim/run.sh linux-mmu [n]    milestone 6: boot OpenSBI and Linux with virtual memory (sw/linux/build.sh
 #                               mmu builds them into /data/buildroot/output-mmu/images) n times
 #                               (default 1), log in, run a few commands; passes when the shell answers
@@ -524,9 +526,16 @@ run_linux_rust() {
   fi
 }
 
-# Milestone 8: the same kernel and the real accelerator. It loads the driver (sw/linux/matmul), runs its
-# test program for every size and every mode, and unloads the driver again.
-run_linux_matmul() {
+# Milestones 8 and 9: the same kernel and the real accelerator. It loads the driver (sw/linux/matmul), runs
+# a test, and unloads the driver again. The test is matmul_test (every size in every mode) or, for
+# milestone 9, matmul_busy (every size by DMA, while other programs run).
+run_linux_matmul() {  # [busy]
+  if [ "${1:-}" = busy ]; then
+    test=matmul_busy; what="the same with DMA while other programs run"
+  else
+    test=matmul_test; what="the driver multiplies matrices of every size"
+  fi
+  log=$BUILD/linux_$test.log
   fw=${LINUX_MMU:-/data/buildroot/output-mmu/images}/fw_jump.bin
   image=${LINUX_RUST:-/data/rust-kernel/build/arch/riscv/boot/Image}
   for f in "$fw" "$image"; do
@@ -536,14 +545,14 @@ run_linux_matmul() {
   if ( set -o pipefail
        $HARNESS --load 0x80000000 "$fw" --load 0x80400000 "$image" \
          --send-after "login:" 'root\n' --send-after "# " 'insmod /lib/modules/matmul_accel.ko\n' \
-         --send-after "# " 'matmul_test\n' --send-after "# " 'cat /proc/interrupts\n' \
+         --send-after "# " "$test\\n" --send-after "# " 'cat /proc/interrupts\n' \
          --send-after "# " 'rmmod matmul_accel\n' --send-after "# " 'ls /dev/matmul0\n' \
-         --send-after "# " 'echo M8 $((6*7))\n' --stop-on "M8 42" --max-cycles 10000000000 \
-         2>&1 | tee $BUILD/linux_matmul.log ) \
-     && grep -q "^matmul_test: PASS" $BUILD/linux_matmul.log \
-     && grep -q "/dev/matmul0: No such file" $BUILD/linux_matmul.log \
-     && ! grep -qE "matmul_accel .*(did not end|failed|without an interrupt)|WARNING:|BUG:|Oops" $BUILD/linux_matmul.log; then
-    echo "LINUX   : PASS (the driver multiplies matrices of every size)"
+         --send-after "# " 'echo END $((6*7))\n' --stop-on "END 42" --max-cycles 10000000000 \
+         2>&1 | tee $log ) \
+     && grep -q "^$test: PASS" $log \
+     && grep -q "/dev/matmul0: No such file" $log \
+     && ! grep -qE "matmul_accel .*(did not end|failed|without an interrupt)|WARNING:|BUG:|Oops" $log; then
+    echo "LINUX   : PASS ($what)"
   else
     echo "LINUX   : FAIL"; return 1
   fi
@@ -657,7 +666,7 @@ case "$1" in
   linux)   run_linux "${2:-}" ;;
   linux-mmu) run_linux_mmu "${2:-1}" ;;
   linux-rust) run_linux_rust ;;
-  linux-matmul) run_linux_matmul ;;
+  linux-matmul) run_linux_matmul "${2:-}" ;;
   plic)    run_plic ;;
   params)  run_params ;;
   official) shift; run_official "$@" ;;

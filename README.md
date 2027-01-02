@@ -145,7 +145,8 @@ Notes:
 | `cache/sram_overrides/<tech>/` | Per-macro OpenRAM options (layout fixes) |
 | `cache/sram_sky130/` | OpenRAM sky130 builds (not used on the chip, see below) |
 | `cache/lvs_check.py` | LVS verdict from a netgen report (OpenRAM's rules) |
-| `sw/` | Self-checking RV32IMA test programs + linker script + Makefile; `sw/rust/`: the bare-metal Rust program |
+| `sw/` | Self-checking RV32IMA test programs + linker script + Makefile; `sw/rust/`: the bare-metal Rust programs |
+| `sw/linux/` | Linux for the SoC: build scripts, settings, the kernel patch for Rust; `sw/linux/matmul/`: the accelerator's Rust driver and its tests |
 | `sim/` | Testbenches, DRAM model, `run.sh`, and the official RISC-V tests (`sim/riscv-tests/`) |
 | `asic/riscv_core/` | OpenLane config, RTL sync script, release LEF / netlist / metrics |
 | `asic/riscv_soc/`, `asic/systolic_array/` | OpenLane configs and RTL sync scripts |
@@ -184,6 +185,9 @@ python3 <repo>/cache/patch_l1d_invalidate.py     # the L1D's drop port (coherent
 #    Linux (milestone 4): sw/linux/build.sh once (about an hour), then sim/run.sh linux
 #      (boots, logs in, runs commands: about 4 minutes), or interactively:
 #      sim/run.sh harness --load 0x80000000 /data/buildroot/output/images/Image --input -
+#    the accelerator without Linux (seconds; "full": every size):  sim/run.sh rust-accel [full]
+#    the accelerator's Linux driver (milestones 8 and 9): sw/linux/build_rust.sh once, then
+#      sim/run.sh linux-matmul   and   sim/run.sh linux-matmul busy   (while other programs run)
 #    everything in Verilator:  SIM=verilator sim/run.sh all
 ```
 
@@ -192,15 +196,17 @@ SoC from its boot ROM, with the off-chip memory and the console in C++: `--load 
 the UART sends goes to the terminal, and what you type (`--input -`, or a file) goes in on the UART's rx pin at its bit
 rate. A store to `tohost` ends the run. It has an empty stand-in for the accelerator (`sim/harness/accel_stub.v`),
 because the real one's 64 multipliers are evaluated in every cycle: about 1.24 million cycles per second since the
-TLBs came in (1.95 million before), against 1.1 million with the real accelerator before them (`ACCEL=1 sim/run.sh harness ...`, needed from milestone 8 on). Verilator's
+TLBs came in (1.95 million before), against 0.85 million with the real accelerator (`ACCEL=1 sim/run.sh harness ...`, needed from milestone 8 on). Verilator's
 multithreaded mode is slower for a design this small. `sim/run.sh all` boots the quick Rust program on it, and
 `sim/run.sh linux` boots Linux to a shell (milestone 4; `sw/linux/` builds the kernel with Buildroot), and
 `sim/run.sh linux-mmu [n]` boots OpenSBI and Linux with virtual memory n times (milestone 6). `sim/run.sh linux-rust`
 boots the kernel with Rust and loads the Rust sample modules (milestone 7). It also takes
 `--send-after PROMPT TEXT` (type TEXT once the console shows PROMPT), `--stop-on TEXT`, `--latency N` (memory
 cycles per line, so that repeated boots take different paths), and for finding where software spends its time
-`--sample N` (the PC and mode every N cycles) and `--traps C` (every trap after cycle C). At the end it reports how
-many of the cycles waited for a cache.
+`--sample N` (the PC and mode every N cycles) and `--traps C` (every trap after cycle C). `--save FILE` writes the state
+of the whole machine at the end of a run, and `--restore FILE` goes on from there, for example from a booted Linux at the
+shell prompt; the file only fits the same build of the program. At the end it reports how many of the cycles waited for
+a cache.
 
 **Two simulators, one testbench.** `SIM=icarus` or `SIM=verilator` picks one for `ideal`,
 `cached` and `all`. Both run `sim/tb_soc.v` and give the same output and cycle counts on
@@ -256,6 +262,9 @@ OpenRAM configs need `use_nix = False`: otherwise OpenRAM starts Magic through
 | Linux 6.18.7 without virtual memory (`sim/run.sh linux`, milestone 4: the kernel in machine mode, BusyBox in user mode, from the boot ROM on the dedicated Verilator program; logs in as root, runs `uname -a`, reads `/proc/cpuinfo` and `/proc/interrupts`, computes `$((6*7))`) | – | PASS: the shell answers after about 380 million cycles (under 4 minutes); 9,016 timer interrupts from the CLINT and 128 UART interrupts through the PLIC on the way |
 | OpenSBI 1.6 and Linux 6.18.7 with virtual memory (`sim/run.sh linux-mmu 10`, milestone 6: OpenSBI in machine mode, the kernel in supervisor mode with Sv32, BusyBox in user mode; logs in, runs `uname -a`, reads `/proc/cpuinfo` and `/proc/interrupts`, computes `$((6*7))`; ten boots, each with its own random memory timing) | – | PASS, 10 of 10: 876 to 880 million cycles each (about 12 minutes); about 20,600 timer interrupts through OpenSBI and 152 UART interrupts through the PLIC's supervisor context per boot |
 | Linux 6.18.7 with Rust (`sim/run.sh linux-rust`, milestone 7: built with LLVM and `sw/linux/rust-rv32-6.18.patch` by `sw/linux/build_rust.sh`; `insmod` of the Rust samples `rust_minimal` and `rust_print`, `lsmod`, `rmmod`) | – | PASS: both modules load and print (log levels, `dbg!`, `Arc<dyn Display>`), and `rust_minimal`'s exit code runs on `rmmod`; 817 million cycles |
+| The accelerator without Linux (`sim/run.sh rust-accel full`: bare-metal Rust with the driver's register code; random matrices of every size, by DMA and through registers, with polling and with the interrupt; bad sizes, DMA outside RAM, stopped jobs) | – | PASS: 4,096 sizes, 16,392 products, 0 wrong, 8,196 interrupts |
+| The accelerator's Linux driver (`sim/run.sh linux-matmul`, milestone 8: `insmod`, `matmul_test` with every size in every mode, wrong requests, `rmmod`) | – | PASS: 16,388 products, all right; 1,475 million cycles (29 minutes) |
+| The same while other programs run (`sim/run.sh linux-matmul busy`, milestone 9: every size by DMA, next to two more programs that use the accelerator, one that checks a file's checksum and one that copies and compares it) | – | PASS: 4,097 products next to 44 quick tests of the other two, all right; 9,785 jobs, 9,785 interrupts; 3,343 million cycles (65 minutes) |
 | `sw/rust/`, full (`sim/run.sh rust full`: the same, with the RAM test from `0x8004_0000` to the end of RAM, 63.75 MB, written and read back twice, the second time inverted) | – | PASS, 888,536,417 cycles (about 12 minutes in Verilator), 0 errors |
 
 **Official RISC-V tests** (`sim/run.sh official`, see `sim/riscv-tests/`):
@@ -489,9 +498,13 @@ The chip therefore uses an **8×8 array with tiling**; 16×16 stays a parameter.
 
 | Address | Register |
 |---|---|
-| `0x0000` | CTRL – write bit 0 = start |
-| `0x0004` | STATUS – bit 0 busy, bit 1 done |
-| `0x0008` | DIMS – [4:0] M, [12:8] K, [20:16] P |
+| `0x0000` | CTRL – write bit 0 = start, bit 1 = by DMA, bit 2 = stop the running job |
+| `0x0004` | STATUS – bit 0 busy, bit 1 done, bit 2 DMA refused, bit 3 bad size, bit 4 stopped; the next start clears bits 1 to 4 |
+| `0x0008` | DIMS – [7:0] M, [15:8] K, [23:16] P; 0 or above 16 is refused |
+| `0x000C`, `0x0010`, `0x0014` | BASE_A, BASE_B, BASE_C – byte addresses for DMA |
+| `0x0018` | ID – `0x4D4D` ("MM"), major and minor version (1.0) |
+| `0x001C` | CONFIG – N, the largest size, the data type, features (DMA, interrupt, stop) |
+| `0x0020`, `0x0024` | IRQ_EN, IRQ_PEND – the interrupt: enable; a job has ended (write 1 to clear) |
 | `0x0400` | A[i][k] at `+4·(16i + k)` (write-only, 16-bit) |
 | `0x0800` | B[k][j] at `+4·(16k + j)` (write-only, 16-bit) |
 | `0x1000` | C[i][j] at `+8·(16i + j)`: low 32 bits, `+4`: upper bits sign-extended |
@@ -500,9 +513,10 @@ The chip therefore uses an **8×8 array with tiling**; 16×16 stays a parameter.
   (4 tiles); 8×8·8×8: 89 cycles. The original Zynq feeder needed ≈ 1000 cycles
   for 8×8·8×8 (one operand per 3 cycles). Copying results (N² per tile) is now
   the largest part and can be overlapped later.
-- `sim/run.sh accel [N]` drives the block only through its bus: 7 products
-  (random, worst-case, partial tiles, short K, 1×1, …) pass for N = 8, 4 and 16;
-  a tiling mutation is caught. Verilator `-Wall` is clean.
+- `sim/run.sh accel [N]` drives the block only through its bus: products
+  (random, worst-case, partial tiles, short K, 1×1, …), the version registers, bad sizes, the
+  interrupt, and a stop in every cycle of a job; it passes for N = 8, 4 and 16 and catches
+  23 of 23 planted bugs. Verilator `-Wall` is clean.
 - Synthesis (N = 8): 179 k cells, **2.03 mm²** (64 PEs ≈ 1.27 mm², buffers
   ≈ 0.75 mm², mostly the 40-bit C buffer).
 
@@ -572,7 +586,20 @@ neighbouring line, no tag compare, no guard) all make it fail. `sim/run.sh all` 
 programs; the accelerator unit test (`sim/run.sh accel [N]`) adds 6 DMA jobs against a memory
 model, full 32-bit base addresses and the error bit (N = 8, 4, 16 pass).
 
-**Step 4 – OpenLane for the accelerator (done)**: `/data/OpenLane/designs/systolic_array`,
+**Step 4 – interrupt, stop, version, and the Linux driver (done)**: `sw/linux/matmul/`,
+[docs/milestone8_rust_driver.md](docs/milestone8_rust_driver.md)
+
+- Every job that was asked for ends with "done" and the interrupt, also a refused or a stopped
+  one. The interrupt is a level on the PLIC's source 2.
+- `matmul_regs.rs` holds the register code. The bare-metal test (`sw/rust/src/bin/accel_test.rs`)
+  and the Linux driver (`matmul_accel.rs`) both include it.
+- The driver creates `/dev/matmul0`. A program hands it a job with an `ioctl` (`matmul.h`); the
+  driver copies A and B into a DMA page, starts the accelerator, sleeps until the interrupt, and
+  copies C back. Any number of programs can use it; their jobs run one after the other.
+- 16×16 · 16×16 in Linux, both copies included: about 22,000 cycles by DMA with polling, 39,000 to 55,000
+  by DMA with the interrupt, 89,000 to 97,000 through registers, 116,000 in software.
+
+**Step 5 – OpenLane for the accelerator (done, before the changes of 2026-12-30)**: `/data/OpenLane/designs/systolic_array`,
 configs in `asic/systolic_array/`, release LEF / metrics / gzipped netlist in
 `asic/systolic_array/release/`.
 
@@ -615,9 +642,9 @@ after diode insertion (a custom flow step) or manual ECO.
 **Gate-level check**: `sim/run.sh gl-accel` runs the accelerator unit test on the
 post-layout netlist (sky130 cell models): all 13 products, including the 6 DMA
 jobs, pass with the same cycle counts as the RTL (≈ 5 minutes) – checked for
-both accel_run3_hold and accel_run5_antenna. Those netlists have the DMA port from
-before 2026-12-30 (14-bit line addresses, no error input), so today's testbench no longer
-fits them: the accelerator must be hardened again first.
+both accel_run3_hold and accel_run5_antenna. Those netlists are from
+before 2026-12-30 (14-bit line addresses, no error input, no interrupt), so today's testbench no
+longer fits them: the accelerator must be hardened again first.
 
 ---
 
@@ -904,7 +931,7 @@ in [docs/milestone5_supervisor_vm.md](docs/milestone5_supervisor_vm.md)
 - The PLIC is compatible with SiFive's ("sifive,plic-1.0.0"): priorities (3 bits), pending
   bits, enables and a threshold for each context, claim and complete. Context 0 is machine
   mode and drives `mip.MEIP`; context 1 (supervisor mode) drives `mip.SEIP`. Source 1
-  is the UART; source 2 is reserved for the accelerator (milestone 9). Sources are
+  is the UART; source 2 is the accelerator. Sources are
   level-triggered: a claimed source is not pending again until it is completed.
 - `devices.v` holds the CLINT, PLIC and UART behind one bus port. A device takes an access
   when it enters the memory stage, so a read with a side effect (taking a character, a
